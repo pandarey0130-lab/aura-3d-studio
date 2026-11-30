@@ -282,6 +282,29 @@ def stop_remote(node_id: str) -> Dict[str, Any]:
         return {"ok": False, "error": f"远程中止失败：{e}"}
 
 
+def sync_polyhaven_items_to_remotes(items: List[Dict[str, Any]], resolution: str = "1k") -> List[Dict[str, Any]]:
+    """Ask every paired remote GPU node to pull the exact same PolyHaven CC0 items directly from CDN."""
+    remotes = list_remote_nodes()
+    if not remotes or not items:
+        return []
+
+    def _sync_one(node: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            r = _http_json(
+                f"{node['url'].rstrip('/')}/api/assets/polyhaven/install",
+                token=node.get("token", ""),
+                method="POST",
+                payload={"items": items, "resolution": resolution, "sync_remotes": False},
+                timeout=90.0,
+            )
+            return {"node_id": node["node_id"], "name": node["name"], "ok": bool(r.get("ok")), "downloaded": r.get("downloaded_count", 0)}
+        except Exception as e:
+            return {"node_id": node["node_id"], "name": node["name"], "ok": False, "error": str(e)[:100]}
+
+    with ThreadPoolExecutor(max_workers=min(4, len(remotes))) as ex:
+        return list(ex.map(_sync_one, remotes))
+
+
 def build_job_zip_bytes(batch_name: str, job_id: str) -> Tuple[bytes, dict]:
     conn = get_conn()
     row = conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()

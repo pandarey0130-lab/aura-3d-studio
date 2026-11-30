@@ -27,11 +27,17 @@ from .cluster_manager import (
     pull_job_from_remote,
     remove_remote_node,
     stop_remote,
+    sync_polyhaven_items_to_remotes,
 )
 from .config import ASSETS_DIR, EXPORTS_DIR, OUTPUTS_DIR, find_blender
 from .exporter import export_approved_batch
 from .llm_client import RUNTIME_AI_CONFIG, get_ai_status
-from .polyhaven_fetcher import fetch_polyhaven_starter_pack
+from .polyhaven_fetcher import (
+    fetch_polyhaven_starter_pack,
+    install_polyhaven_assets,
+    install_scene_pack,
+    search_polyhaven_catalog,
+)
 from .queue_db import delete_batch, get_conn, get_stats, init_db, list_jobs, set_human_review
 from .web_ui_html import STUDIO_HTML
 
@@ -494,6 +500,16 @@ class StudioHandler(BaseHTTPRequestHandler):
             conn.close()
             self._send_json(rows)
 
+        elif parsed.path == "/api/assets/polyhaven/search":
+            atype = (qs.get("type") or ["models"])[0]
+            q = (qs.get("q") or [""])[0]
+            cat = (qs.get("cat") or [""])[0]
+            lim = int((qs.get("limit") or ["36"])[0])
+            try:
+                self._send_json(search_polyhaven_catalog(asset_type=atype, query=q, category=cat, limit=lim))
+            except Exception as e:
+                self._send_json({"ok": False, "error": f"查询 PolyHaven 目录失败：{e}"}, code=502)
+
         elif parsed.path == "/api/exports":
             os.makedirs(EXPORTS_DIR, exist_ok=True)
             items = []
@@ -622,6 +638,36 @@ class StudioHandler(BaseHTTPRequestHandler):
 
             elif parsed.path == "/api/assets/fetch_cc0":
                 self._send_json(fetch_polyhaven_starter_pack())
+
+            elif parsed.path == "/api/assets/polyhaven/install":
+                res_q = payload.get("resolution", "1k")
+                if payload.get("pack"):
+                    out = install_scene_pack(payload["pack"], resolution=res_q)
+                else:
+                    out = install_polyhaven_assets(payload.get("items") or [], resolution=res_q)
+                if out.get("ok") and payload.get("sync_remotes") and out.get("installed_items"):
+                    out["remote_sync"] = sync_polyhaven_items_to_remotes(out["installed_items"], resolution=res_q)
+                self._send_json(out)
+
+            elif parsed.path == "/api/assets/upload":
+                import base64
+                fname = os.path.basename((payload.get("filename") or "").strip())
+                ext = os.path.splitext(fname)[1].lower()
+                if not fname or ext not in SCAN_EXTS:
+                    self._send_json({"ok": False, "error": f"不支持的格式：{ext}，支持 {', '.join(sorted(SCAN_EXTS))}"}, code=400)
+                    return
+                lic = payload.get("license_tag", "CUSTOM_OWNED")
+                raw = base64.b64decode(payload["data_b64"])
+                sub = "hdri" if SCAN_EXTS[ext] == "hdri_sky" else "custom_models"
+                dest_dir = os.path.join(ASSETS_DIR, sub)
+                os.makedirs(dest_dir, exist_ok=True)
+                dest = os.path.join(dest_dir, fname)
+                with open(dest, "wb") as f:
+                    f.write(raw)
+                scan_res = scan_directory_assets(dest_dir, lic)
+                scan_res["saved_path"] = dest
+                scan_res["size_mb"] = round(len(raw) / (1024 * 1024), 2)
+                self._send_json(scan_res)
 
             elif parsed.path == "/api/ai/config":
                 if payload.get("model"):

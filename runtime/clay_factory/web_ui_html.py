@@ -239,6 +239,28 @@ STUDIO_HTML = r"""<!doctype html>
   .node-meta { font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; line-height: 1.5; }
   .node-actions { display: flex; gap: 6px; margin-top: 9px; flex-wrap: wrap; }
 
+  /* Apple-Pro CC0 Asset Expansion Store */
+  .pack-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .pack-card {
+    background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+  }
+  .pack-title { font-size: 13px; font-weight: 600; color: var(--text); }
+  .pack-desc { font-size: 11.5px; color: var(--text-3); }
+  .store-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 12px; margin-top: 12px; }
+  .store-card {
+    background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 12px;
+    overflow: hidden; display: flex; flex-direction: column; transition: border-color .15s;
+  }
+  .store-card:hover { border-color: var(--accent); }
+  .store-thumb {
+    width: 100%; height: 112px; object-fit: cover; background: #141416; display: block;
+  }
+  .store-body { padding: 10px 11px; display: flex; flex-direction: column; gap: 5px; flex: 1; }
+  .store-name { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .store-sub { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 1100px) { .pack-grid { grid-template-columns: repeat(2, 1fr); } }
+
   /* Director Composer (Apple Intelligence style clean bar) */
   .composer { margin-bottom: 20px; }
   .composer-box {
@@ -633,28 +655,91 @@ STUDIO_HTML = r"""<!doctype html>
     <div class="page-header">
       <div>
         <h2>3D 资产与版权合规库</h2>
-        <p>扫描本地真实 .glb / .fbx / .obj / .blend 模型与 .hdr / .exr 天空球，供 Blender 渲染引擎通过 sdk.load_asset() 真实载入。</p>
+        <p>直连 Poly Haven 1,200+ 官方 CC0 扫描级模型与 HDRI，支持一键按场景扩容、同步云端 Colab GPU 及本地自定义模型入库。</p>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-2);cursor:pointer;">
+          <input type="checkbox" id="phSyncRemotes" checked /> 同步安装到在线 Colab GPU
+        </label>
+        <select id="phRes" class="inp" style="width:110px;padding:6px 9px;font-size:12px;">
+          <option value="1k" selected>1K 极速</option>
+          <option value="2k">2K 高清</option>
+        </select>
       </div>
     </div>
 
+    <!-- PolyHaven 1,200+ Official CC0 Expansion Store -->
     <div class="card" style="margin-bottom:18px;">
       <div class="card-title">
-        <span class="left"><span data-ic="folder"></span>扫描本地资产目录 &amp; 同步官方 CC0 资产包</span>
-        <button class="btn btn-primary btn-sm" id="btnFetchCC0" onclick="fetchCC0Pack()"><span data-ic="download"></span>一键同步 PolyHaven CC0（HDRI + 3D 模型）</button>
+        <span class="left"><span data-ic="sparkles"></span>Poly Haven 官方 CC0 资产扩展商店（100% 商用安全）</span>
+        <span id="phCatalogMeta" style="font-size:12px;color:var(--text-3);font-weight:400;">加载中...</span>
       </div>
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-        <input id="scanDir" class="inp" style="flex:1;min-width:260px;" value="./assets" placeholder="输入本地 3D 模型与 HDRI 目录绝对路径" />
-        <select id="scanLic" class="inp" style="width:200px;">
+
+      <!-- 4 One-Click Multi-Domain Scene Expansion Packs -->
+      <div class="pack-grid">
+        <div class="pack-card">
+          <div><div class="pack-title">工业车间与机械道具包</div><div class="pack-desc">6 PBR 模型 + 2 工业/室内 HDRI</div></div>
+          <button class="btn btn-primary btn-sm" onclick="installScenePack('industrial', this)"><span data-ic="download"></span>一键扩充入库</button>
+        </div>
+        <div class="pack-card">
+          <div><div class="pack-title">现代室内与家居软装包</div><div class="pack-desc">6 家具/灯具模型 + 2 室内 HDRI</div></div>
+          <button class="btn btn-primary btn-sm" onclick="installScenePack('interior', this)"><span data-ic="download"></span>一键扩充入库</button>
+        </div>
+        <div class="pack-card">
+          <div><div class="pack-title">城市街景与户外设施包</div><div class="pack-desc">6 街道/户外道具 + 2 城市 HDRI</div></div>
+          <button class="btn btn-primary btn-sm" onclick="installScenePack('outdoor_urban', this)"><span data-ic="download"></span>一键扩充入库</button>
+        </div>
+        <div class="pack-card">
+          <div><div class="pack-title">自然生态与岩石植物包</div><div class="pack-desc">6 植物/岩石模型 + 2 自然 HDRI</div></div>
+          <button class="btn btn-primary btn-sm" onclick="installScenePack('nature', this)"><span data-ic="download"></span>一键扩充入库</button>
+        </div>
+      </div>
+
+      <!-- Live Search Bar -->
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
+        <div class="segmented" style="margin:0;width:auto;">
+          <button class="seg-btn active" id="phTabModels" onclick="switchPhType('models')">3D PBR 模型</button>
+          <button class="seg-btn" id="phTabHdris" onclick="switchPhType('hdris')">真实天空球 HDRI</button>
+        </div>
+        <input id="phQuery" class="inp" style="flex:1;min-width:200px;" placeholder="输入英文关键词搜索（如 chair / table / industrial / lamp / plant / street / studio）" onkeydown="if(event.key==='Enter') loadPolyhavenStore()" />
+        <button class="btn" onclick="loadPolyhavenStore()">搜索目录</button>
+        <button class="btn btn-primary btn-sm" id="btnBatchPH" onclick="installVisiblePHBatch()"><span data-ic="download"></span>批量入库本页前 6 项</button>
+      </div>
+      <div class="chip-row" id="phCatChips" style="margin-bottom:8px;"></div>
+      <div class="store-grid" id="phStoreGrid"></div>
+    </div>
+
+    <!-- Local Disk Scan & Direct Custom Model Upload -->
+    <div class="card" style="margin-bottom:18px;">
+      <div class="card-title">
+        <span class="left"><span data-ic="folder"></span>本地目录扫盘 &amp; 自定义 3D 模型直传</span>
+        <span style="font-size:12px;color:var(--text-3);font-weight:400;">支持 .glb / .gltf / .fbx / .obj / .blend / .hdr / .exr</span>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
+        <input id="scanDir" class="inp" style="flex:1;min-width:240px;" value="./assets" placeholder="输入本地 3D 模型与 HDRI 目录绝对路径" />
+        <select id="scanLic" class="inp" style="width:190px;">
           <option value="CC0">CC0 开源公共领域</option>
           <option value="CUSTOM_OWNED">CUSTOM_OWNED 自研原创</option>
           <option value="COMMERCIAL_TRAIN_LICENSED">商用模型训练授权</option>
         </select>
         <button class="btn" onclick="scanLocalAssets()"><span data-ic="folder"></span>扫描本地目录入库</button>
       </div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border);">
+        <input type="file" id="customAssetFile" accept=".glb,.gltf,.fbx,.obj,.blend,.hdr,.exr" style="font-size:12px;color:var(--text-2);" />
+        <select id="uploadLic" class="inp" style="width:190px;">
+          <option value="CUSTOM_OWNED">CUSTOM_OWNED 自研 / AI 生成</option>
+          <option value="CC0">CC0 开源公共领域</option>
+          <option value="COMMERCIAL_TRAIN_LICENSED">商用模型训练授权</option>
+        </select>
+        <button class="btn btn-primary btn-sm" id="btnUploadAsset" onclick="uploadCustomAsset()"><span data-ic="download"></span>直接上传并入库</button>
+      </div>
     </div>
 
     <div class="card">
-      <div class="card-title"><span class="left"><span data-ic="shield"></span>已入库合规资产台账</span></div>
+      <div class="card-title">
+        <span class="left"><span data-ic="shield"></span>已入库合规资产台账</span>
+        <span id="assetTotalBadge" class="device-env-badge">0 项</span>
+      </div>
       <table>
         <thead><tr><th>资产 ID</th><th>名称</th><th>分类</th><th>文件路径 / 状态</th><th>授权标签</th></tr></thead>
         <tbody id="assetTbody"></tbody>
@@ -822,7 +907,7 @@ function openAddNodeModal() {
       <button class="btn btn-primary" id="btnBindNode" onclick="submitAddNode()">测速并接入集群</button>
     </div>
   `;
-  document.getElementById('sheetBg').style.display = 'flex';
+  document.getElementById('sheetBg').classList.add('open');
   setTimeout(() => document.getElementById('nodePairInp')?.focus(), 50);
 }
 
@@ -1297,7 +1382,11 @@ async function submitRevision() {
   }
 }
 
-/* View 3: Real Asset Library & Disk Scanner */
+/* View 3: Real Asset Library, PolyHaven 1,200+ CC0 Store & Custom Upload */
+let phType = 'models';
+let phCat = '';
+let phItems = [];
+
 async function syncHdriDropdown() {
   try {
     const rows = await (await fetch('/api/assets')).json();
@@ -1313,6 +1402,8 @@ async function syncHdriDropdown() {
 
 async function loadAssets() {
   const rows = await (await fetch('/api/assets')).json();
+  const b = document.getElementById('assetTotalBadge');
+  if (b) b.textContent = `${rows.length} 项`;
   document.getElementById('assetTbody').innerHTML = rows.map(a =>
     `<tr>
       <td><b>${esc(a.asset_id)}</b></td>
@@ -1323,19 +1414,141 @@ async function loadAssets() {
     </tr>`
   ).join('');
   syncHdriDropdown();
+  if (!phItems.length) loadPolyhavenStore();
+}
+
+function switchPhType(t) {
+  phType = t;
+  phCat = '';
+  document.getElementById('phTabModels').classList.toggle('active', t === 'models');
+  document.getElementById('phTabHdris').classList.toggle('active', t === 'hdris');
+  loadPolyhavenStore();
+}
+
+function selectPhCat(c) {
+  phCat = (phCat === c) ? '' : c;
+  loadPolyhavenStore();
+}
+
+async function loadPolyhavenStore() {
+  const grid = document.getElementById('phStoreGrid');
+  const meta = document.getElementById('phCatalogMeta');
+  if (grid) grid.innerHTML = '<div style="padding:18px;color:var(--text-3);font-size:12.5px;">正在连接 Poly Haven 官方 CC0 目录...</div>';
+  const q = document.getElementById('phQuery')?.value.trim() || '';
+  try {
+    const res = await (await fetch(`/api/assets/polyhaven/search?type=${encodeURIComponent(phType)}&q=${encodeURIComponent(q)}&cat=${encodeURIComponent(phCat)}&limit=24`)).json();
+    if (!res.ok) {
+      if (grid) grid.innerHTML = `<div style="padding:16px;color:var(--red);">${esc(res.error || '加载失败')}</div>`;
+      return;
+    }
+    phItems = res.items || [];
+    if (meta) meta.textContent = `官方在线库共 ${res.catalog_total} 项 · 当前匹配 ${res.matched_total} 项`;
+    document.getElementById('phCatChips').innerHTML = `<button class="chip ${phCat===''?'active':''}" style="${phCat===''?'border-color:var(--accent);color:var(--accent);background:var(--accent-soft);':''}" onclick="selectPhCat('')">全部分类</button>` +
+      (res.categories || []).slice(0, 12).map(c =>
+        `<button class="chip" style="${phCat===c.name?'border-color:var(--accent);color:var(--accent);background:var(--accent-soft);':''}" onclick="selectPhCat('${esc(c.name)}')">${esc(c.name)} (${c.count})</button>`
+      ).join('');
+    grid.innerHTML = phItems.length ? phItems.map((it, idx) => `
+      <div class="store-card">
+        <img class="store-thumb" src="${esc(it.thumb)}" loading="lazy" alt="${esc(it.name)}" />
+        <div class="store-body">
+          <div class="store-name" title="${esc(it.name)}">${esc(it.name)}</div>
+          <div class="store-sub">${esc((it.categories || []).join(' · '))}</div>
+          <div style="margin-top:auto;padding-top:4px;display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <span style="font-size:10.5px;color:var(--text-3);">CC0</span>
+            ${it.installed
+              ? `<span class="status-pill" style="background:var(--green-soft);color:var(--green);">已入库</span>`
+              : `<button class="btn btn-primary btn-sm" onclick="installSinglePH(${idx}, this)">${ICONS.download}入库</button>`}
+          </div>
+        </div>
+      </div>
+    `).join('') : '<div style="padding:18px;color:var(--text-3);">未找到匹配资产，请尝试其他英文关键词。</div>';
+  } catch (e) {
+    if (grid) grid.innerHTML = `<div style="padding:16px;color:var(--red);">加载失败：${esc(e.message)}</div>`;
+  }
+}
+
+async function installSinglePH(idx, btn) {
+  const it = phItems[idx];
+  if (!it) return;
+  if (btn) { btn.disabled = true; btn.textContent = '下载中...'; }
+  const res_q = document.getElementById('phRes')?.value || '1k';
+  const sync_remotes = !!document.getElementById('phSyncRemotes')?.checked;
+  const res = await (await fetch('/api/assets/polyhaven/install', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({items: [it], resolution: res_q, sync_remotes}),
+  })).json();
+  const rSync = (res.remote_sync || []).filter(x => x.ok).length;
+  toast(res.ok ? `已入库 ${it.name}（总资产 ${res.total_assets} 项${rSync ? ` · 已同步 ${rSync} 台云端 GPU` : ''}）` : (res.error || '入库失败'));
+  loadAssets(); loadPolyhavenStore(); pollAll();
+}
+
+async function installVisiblePHBatch() {
+  const pending = phItems.filter(it => !it.installed).slice(0, 6);
+  if (!pending.length) return toast('本页资产已全部入库');
+  const btn = document.getElementById('btnBatchPH');
+  if (btn) { btn.disabled = true; btn.textContent = `批量下载 ${pending.length} 项中...`; }
+  const res_q = document.getElementById('phRes')?.value || '1k';
+  const sync_remotes = !!document.getElementById('phSyncRemotes')?.checked;
+  try {
+    const res = await (await fetch('/api/assets/polyhaven/install', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({items: pending, resolution: res_q, sync_remotes}),
+    })).json();
+    const rSync = (res.remote_sync || []).filter(x => x.ok).length;
+    toast(res.ok ? `批量入库成功：新增 ${res.downloaded_count} 项，总资产 ${res.total_assets} 项${rSync ? `（已同步 ${rSync} 台云端 GPU）` : ''}` : (res.error || '批量入库失败'));
+    loadAssets(); loadPolyhavenStore(); pollAll();
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = ICONS.download + '批量入库本页前 6 项'; }
+  }
+}
+
+async function installScenePack(packId, btn) {
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.textContent = '拉取 CC0 资产包中...'; }
+  const res_q = document.getElementById('phRes')?.value || '1k';
+  const sync_remotes = !!document.getElementById('phSyncRemotes')?.checked;
+  toast('正在并行拉取官方 CC0 模型与 HDRI 并入库...');
+  try {
+    const res = await (await fetch('/api/assets/polyhaven/install', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({pack: packId, resolution: res_q, sync_remotes}),
+    })).json();
+    const rSync = (res.remote_sync || []).filter(x => x.ok).length;
+    toast(res.ok ? `${res.pack_title || '资产包'} 扩容完成：新增 ${res.downloaded_count} 项，总计 ${res.total_assets} 项${rSync ? `（已同步 ${rSync} 台云端 GPU）` : ''}` : (res.error || res.message || '扩充失败'));
+    loadAssets(); loadPolyhavenStore(); pollAll();
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+  }
+}
+
+async function uploadCustomAsset() {
+  const inp = document.getElementById('customAssetFile');
+  if (!inp || !inp.files || !inp.files.length) return toast('请先选择要上传的 3D 模型或 HDRI 文件');
+  const file = inp.files[0];
+  const lic = document.getElementById('uploadLic').value;
+  const btn = document.getElementById('btnUploadAsset');
+  if (btn) { btn.disabled = true; btn.textContent = '上传入库中...'; }
+  try {
+    const buf = await file.arrayBuffer();
+    let bin = '';
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    const data_b64 = btoa(bin);
+    const res = await (await fetch('/api/assets/upload', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({filename: file.name, data_b64, license_tag: lic}),
+    })).json();
+    toast(res.ok ? `上传入库成功：${file.name}（${res.size_mb} MB），当前总计 ${res.total} 项` : (res.error || '上传失败'));
+    if (res.ok) { inp.value = ''; loadAssets(); pollAll(); }
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = ICONS.download + '直接上传并入库'; }
+  }
 }
 
 async function fetchCC0Pack() {
-  const btn = document.getElementById('btnFetchCC0');
-  if (btn) btn.disabled = true;
-  toast('正在从 PolyHaven 官方拉取 100% CC0 HDRI 与 PBR 3D 模型...');
-  try {
-    const res = await (await fetch('/api/assets/fetch_cc0', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})).json();
-    toast(res.ok ? `CC0 资产同步完成：新增 ${res.downloaded_count} 项，总入库 ${res.total_assets} 项` : (res.error || '同步失败'));
-    loadAssets(); pollAll();
-  } finally {
-    if (btn) btn.disabled = false;
-  }
+  return installScenePack('industrial', null);
 }
 
 async function scanLocalAssets() {
