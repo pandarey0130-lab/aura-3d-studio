@@ -184,45 +184,43 @@ def _call_scene_coder(
             f"`sdk.load_hdri({json.dumps(selected_hdri['asset_id'])}, strength=1.05)`  # {selected_hdri['name']}"
         )
     if available_models:
-        asset_hint_lines.append("- REAL CC0 3D PBR MODELS AVAILABLE (STRONGLY PREFER calling `sdk.load_asset(asset_id, name=..., loc=..., target_height=..., rot=...)` whenever matching the director brief!):")
-        for m in available_models[:12]:
+        asset_hint_lines.append("- REAL SCANNED CC0 3D PBR MODELS IN LIBRARY (YOU MUST USE THESE REAL ASSETS via `sdk.load_asset(asset_id, name=..., loc=(x,y,0), target_height=None, rot=(0,0,rz))`!):")
+        for m in available_models[:60]:
             asset_hint_lines.append(f"    * {m['asset_id']}  # {m['name']}")
-    asset_block = ("\nREAL REGISTERED DISK ASSETS (ALWAYS pass ASCII asset_id, never hand-type Chinese paths):\n" + "\n".join(asset_hint_lines) + "\n") if asset_hint_lines else ""
+    asset_block = ("\nREAL REGISTERED DISK ASSETS (ALWAYS pass exact ASCII asset_id):\n" + "\n".join(asset_hint_lines) + "\n") if asset_hint_lines else ""
 
     sys_prompt = (
-        "You are an elite Senior Blender 5.2 Technical Artist & Python 3D Scene-Coder Agent. "
+        "You are an elite Pixar / ArchViz Senior Blender Technical Artist & Python 3D Scene-Coder Agent. "
         "Write ONLY clean executable Python defining `def build_scene(sdk):` using the provided SceneSDK API. "
         "NEVER call `build_scene(sdk)` at top level! NEVER import third-party packages; only `math`, `random`, `bpy`, `from mathutils import Vector`. "
-        "SceneSDK methods:\n"
+        "SceneSDK Cinema API:\n"
         "- sdk.frames (int), sdk.fps (int)\n"
-        "- sdk.mat(name, rgb, metallic=0.15, roughness=0.4, emission_rgb=None, emission=0.0)\n"
-        "- sdk.box(name, loc, size, mat, rot=(0,0,0), bevel=0.03, parent=None)\n"
-        "- sdk.cylinder(name, loc, radius, depth, mat, rot=(0,0,0), verts=28, parent=None)\n"
-        "- sdk.sphere(name, loc, radius, mat, segs=28, parent=None)\n"
-        "- sdk.torus(name, loc, major_r, minor_r, mat, rot=(0,0,0), parent=None)\n"
-        "- sdk.cone(name, loc, r1, r2, depth, mat, rot=(0,0,0), verts=24, parent=None)\n"
-        "- sdk.empty(name, loc=(0,0,0), parent=None)\n"
-        "- sdk.point_light(name, loc, rgb=(1,0.9,0.7), energy=220.0)\n"
-        "- sdk.load_hdri(file_path, strength=1.1)  # loads real CC0 .hdr sky for photoreal reflections\n"
-        "- sdk.load_asset(file_path, name='Imported_Asset', loc=(0,0,0), target_height=2.0, rot=(0,0,0))  # loads real .gltf/.glb/.fbx/.obj/.blend\n"
-        "- sdk.track(obj)  # register key moving hero objects for 4D World-Model trajectory export\n"
+        "- sdk.build_pbr_stage(style='interior_wood'|'industrial_concrete'|'outdoor_asphalt'|'studio_cyc', size=24.0)  # MANDATORY: builds photoreal procedural PBR floor + open-front architectural walls (y>=3.6m, x<=-4.8m) + cinema softboxes!\n"
+        "- sdk.load_hdri(asset_id, strength=1.0)  # MANDATORY: loads real CC0 .hdr environment map for photoreal reflections\n"
+        "- sdk.load_asset(asset_id, name='Obj', loc=(x, y, 0.0), target_height=None, rot=(0, 0, rz))  # Loads real scanned PBR .gltf/.glb in 1:1 REAL-WORLD METERS! Leave target_height=None unless specifically resizing.\n"
+        "- sdk.place_on_top(child_obj, support_obj, offset_xy=(ox, oy))  # MANDATORY for EVERY tabletop/shelf prop! Computes exact tabletop max_z & clamps inside surface so ZERO props ever float or overhang!\n"
+        "- sdk.get_bounds(obj) -> dict(min_x, max_x, min_y, max_y, min_z, max_z, cx, cy, cz, sx, sy, sz)\n"
+        "- sdk.area_light(name, loc, aim=(0,0,0.8), size=2.4, rgb=(1,0.95,0.9), energy=180.0)\n"
+        "- sdk.track(obj)  # register focal hero objects for 4D World-Model trajectory export\n"
         "- sdk.set_camera_keyframes(pos_fn, aim_fn, lens_fn=None)  # t in [0.0, 1.0]\n"
         f"{asset_block}"
-        "HARD RULES FOR CINEMA QUALITY, ZERO OCCLUSION & ZERO CLIPPING:\n"
-        "1. COMPACT CINEMA SCALE & OPEN CAMERA CORRIDOR: Center the hero centerpiece/plaza at origin (0, 0, 0..4m). "
-        "Place arches/pillars cleanly around radius 4m..7m. Place background skyscrapers/towers ONLY at `radius >= 20m` (and leave an OPEN front corridor for `y < 0` with NO building blocking the camera path!). "
-        "NEVER place a 360-degree wall of buildings at r=13..18m where the camera starts!\n"
-        "2. GROUNDING: Create `Ground_Floor` at z=-0.1, size=(60,60,0.2) and snap all buildings/pillars/pedestals cleanly onto z>=0.\n"
-        "3. RICH MULTI-PART HERO & ENVIRONMENT: Build >= 28 distinct geometric parts with clean metallic/painted contrast and glowing accents.\n"
-        "4. CINEMATIC CAMERA SPEED & SMOOTH MOTION (CRITICAL FOR WORLD MODELS!): "
-        "`camera_pos(t)` and `camera_aim(t)` MUST be smooth continuous eased functions (`u = 0.5 - 0.5*math.cos(math.pi*t)`). "
-        "NEVER spin 360 degrees in 2-5 seconds (dizzying & breaks optical flow)! "
-        "Keep total orbital sweep to a realistic cinema arc of `35°..95°` (`0.6..1.65 rad`, angular speed `<= 25°/sec` for standard/studio shots, or `<= 60°/sec` for FPV), "
-        "paired with gentle dolly-in or crane elevation! Keep camera distance 3.2m..9.0m from `aim`, clear of all pillars/walls so Frame 1, Mid, and End ALL clearly show the hero (25%-55% of frame)!\n"
-        "5. REAL SUBJECT MOTION: Always insert actual `obj.keyframe_insert('location', frame=f)` / `obj.keyframe_insert('rotation_euler', frame=f)` keyframes for animated hero subjects (NEVER leave empty animation loops!).\n"
-        "6. BRIGHT CINEMA LIGHTING & HIGH SILHOUETTE CONTRAST: Use readable mid-tone PBR colors (`rgb` in 0.20..0.85, NEVER pitch-black 0.03!), call `sdk.load_hdri(...)` if available, plus 2-3 strong point lights (energy 800..3000) so Target has crisp contrast and >=80% edge alignment with Clay.\n"
-        "7. KEYFRAMES: Insert keyframes for `for f in range(1, sdk.frames + 1): t = (f - 1) / max(1, sdk.frames - 1)`.\n"
-        "8. Output ONLY valid Python code (no prose)."
+        "IRONCLAD PHOTOREALISM & ZERO-DEFECT RULES (VIOLATION = INSTANT QA REJECTION):\n"
+        "1. 100% REAL SCANNED PBR ASSETS ONLY — ZERO LEGO PRIMITIVES: "
+        "NEVER use `sdk.box()`, `sdk.cylinder()`, `sdk.sphere()`, `sdk.cone()`, or `sdk.torus()` to build hero vehicles, furniture, lamps, props, or decorative pillar rings! "
+        "Those look cheap and unusable. Compose the ENTIRE scene from 5 to 9 REAL scanned `.gltf` models via `sdk.load_asset(...)` + `sdk.build_pbr_stage(...)` + `sdk.load_hdri(...)`!\n"
+        "2. AUTHENTIC 1:1 REAL-WORLD SCALE (NEVER DISTORT PROPS!): "
+        "Always pass `target_height=None` to `sdk.load_asset(...)` so Poly Haven photogrammetry scans stay in true 1:1 physical meters (table ~0.76m, sofa ~0.85m, Leica camera ~0.14m, lantern ~0.35m, covered car ~1.45m, street lamp ~3.5m). NEVER scale a camera to 0.6m!\n"
+        "3. ZERO FLOATING & ZERO CLIPPING: "
+        "Ground all floor furniture/vehicles/plants at `loc=(x, y, 0.0)`. For EVERY tabletop item (camera, lantern, register, lamp, small box), ALWAYS call `sdk.place_on_top(prop, table_obj, offset_xy=(ox, oy))` right after loading it! Keep floor objects spaced by at least 0.9m–2.2m so zero meshes intersect.\n"
+        "4. ARCHITECTURAL STAGE & NATURAL COMPOSITION: "
+        "Start with `sdk.build_pbr_stage(style=...)` matching the brief (`interior_wood` for living room/studio, `industrial_concrete` for workshop/garage, `outdoor_asphalt` for street/car). "
+        "Arrange furniture in a natural, editorial interior/studio vignette facing the camera (`y < 0`) within `x in [-2.8, 2.8]`, `y in [-0.6, 2.6]`, keeping `y < -1.5m` 100% open and clear for the camera!\n"
+        "5. CINEMATIC CAMERA & NATURAL MOTION (WORLD-MODEL READY): "
+        "`camera_pos(t)` and `camera_aim(t)` MUST use smooth easing (`u = 0.5 - 0.5*math.cos(math.pi*t)`). "
+        "Sweep a smooth front-hemisphere cinema arc of `35°..70°` (angle from `-0.55` to `+0.55` rad around `(0, -dist)` so `y < -1.8m` ALWAYS!) at distance `2.3m..4.2m` (or `4.5m..6.5m` for cars/street), height `1.05m..1.75m`, aiming at the focal hero center (`z = 0.60..0.95m`) with 35mm–50mm lens (`lens_fn=lambda t: 42.0`). "
+        "NEVER spin 360°! NEVER place anything between the camera and the hero!\n"
+        "6. SUBTLE PHYSICAL MOTION: Add gentle realistic motion if appropriate (e.g., camera parallax dolly-arc, or subtle turntable/lantern sway/cart glide with `keyframe_insert('location'/'rotation_euler')`), and register focal heroes with `sdk.track(obj)`.\n"
+        "7. Output ONLY valid Python code (no prose)."
     )
     if fix_feedback:
         user_prompt = (
@@ -330,24 +328,29 @@ def _execute_shot_pipeline(
         g3 = qa_report["gates"]["G3_boundary_alignment"]
         g4 = qa_report["gates"]["G4_motion_non_static"]
         vlm_prompt = (
-            f"You are a strict Multimodal VLM Visual QA Critic for a 3D World-Model Training Dataset.\n"
+            f"You are a BRUTALLY STRICT Film/VFX Studio Art Director & VLM Visual QA Critic for a Commercial 3D World-Model Dataset.\n"
             f"Inspect this 2x3 contact sheet (Left column: Target start/mid/end frames; Right column: Clay LOD2 start/mid/end frames).\n"
             f"Intended Shot Blueprint: {shot.get('title_cn', job_id)} — {shot.get('subject_cn', '')} in {shot.get('scene_cn', '')}.\n"
             f"Numerical QA Gates: Boundary Recall={g3['recall_2px']:.2%} (pass={g3['pass']}), "
             f"Motion Energy={g4['motion_energy']}, MeanLuma={g4['mean_luma']}, Frame1Occluded={g4.get('frame1_occluded', False)}, "
             f"DeltaFrames={qa_report['gates']['G2_time_sync']['delta_frames']}.\n"
-            "SCORING RUBRIC (follow strictly):\n"
-            "- 82-100: High-craft cinema 3D render + crisp Target/Clay lock + clean 3-frame dynamic composition -> pass_verdict=true.\n"
-            "- 70-81: Solid training-ready 3D World-Model sample (unobstructed hero, clear lighting, strong Target/Clay geometric lock) -> pass_verdict=true.\n"
-            "- 0-69: Fails QA (blocked camera, severe clipping/floating, pitch-black/washed-out frame, or missing core elements) -> pass_verdict=false AND provide a concrete actionable_code_fix.\n"
+            "STRICT ZERO-TOLERANCE REJECTION RULES (ANY OF THESE -> visual_score <= 55 AND pass_verdict=false):\n"
+            "1. PRIMITIVE LEGO-BRICK GEOMETRY: If hero subjects or vehicles look like crude untextured boxes/cylinders/spheres instead of real scanned PBR 3D models -> FAIL (<=45) and instruct Scene-Coder to use `sdk.load_asset(...)`!\n"
+            "2. FLOATING / OVERHANGING / CLIPPING: If any object visibly floats above the floor/table, hangs off a table edge, or intersects another solid mesh -> FAIL (<=55, clipping_or_floating=true) and instruct Scene-Coder to use `sdk.place_on_top(child, support)`!\n"
+            "3. ABSURD SCALE: If a small prop (e.g. camera, lantern) is gigantic relative to furniture -> FAIL (<=55) and instruct `target_height=None` (1:1 real meters)!\n"
+            "4. OBSTRUCTION / BARREN VOID: If any pole/pillar/wall blocks the camera view in ANY frame, or the floor is a bare flat grey untextured plane with ugly geometric cylinders -> FAIL (<=55) and instruct `sdk.build_pbr_stage(...)` and remove primitive pillars!\n"
+            "SCORING RUBRIC:\n"
+            "- 85-100: True ArchViz/Cinema photoreal PBR quality (real scanned assets, natural 1:1 scale, grounded contact shadows, textured floor/walls, clean Target/Clay lock) -> pass_verdict=true.\n"
+            "- 72-84: Clean commercial World-Model ready render with real PBR assets, zero floating, zero occlusion -> pass_verdict=true.\n"
+            "- 0-71: Fails studio quality bar -> pass_verdict=false AND provide a concrete actionable_code_fix.\n"
             "Return strictly JSON:\n"
             "{\n"
             '  "visual_score": 0-100,\n'
             '  "pass_verdict": true or false,\n'
             '  "clipping_or_floating": true or false,\n'
             '  "camera_blocked": true or false,\n'
-            '  "visual_summary_cn": "2句专业视觉点评（指出白模与Target几何贴合度、首中尾三帧构图与光影表现）",\n'
-            '  "actionable_code_fix": "若未通过，给出给 Blender 代码 Agent 的精确修改指令；若通过填无"\n'
+            '  "visual_summary_cn": "2句犀利专业点评（直言材质真实度、比例/贴地物理性、光影氛围与白模几何贴合度）",\n'
+            '  "actionable_code_fix": "若未通过，给出给 Blender 代码 Agent 的精确修复代码指令；若通过填无"\n'
             "}"
         )
         vlm_res = call_gemini(vlm_prompt, image_paths=[contact_sheet], expect_json=True, temperature=0.2)
@@ -361,7 +364,8 @@ def _execute_shot_pipeline(
         v_ok = (
             bool(vlm_res.get("pass_verdict", False))
             and not vlm_res.get("camera_blocked", False)
-            and (v_score >= 70 or (v_score >= 65 and v_fix in ("", "无", "None", "none")))
+            and not vlm_res.get("clipping_or_floating", False)
+            and v_score >= 72
         )
 
         if num_pass and v_ok:
@@ -457,23 +461,28 @@ def run_autonomous_mission(
         AGENT_HUB.set_agent("director_agent", "WORKING", f"正在用 Gemini 3 拆解指令并规划 {count} 条世界模型蓝图...")
         AGENT_HUB.log("director_agent", "thought", "收到导演自然语言指令", f"「{brief}」\n开始规划 {count} 条高多样性 3D 世界模型样本（{resolution} / {duration_sec}s / {engine}）...")
 
+        disk_catalog = _get_real_disk_assets()
+        avail_models_str = "\n".join([f"  - {m['asset_id']}: {m['name']}" for m in disk_catalog["models"][:50]])
         director_prompt = (
             f"User Director Brief: {brief}\n"
-            f"Generate exactly {count} distinct, high-diversity 3D World-Model training shot blueprints.\n"
+            f"AVAILABLE REAL SCANNED CC0 3D MODELS IN OUR LIBRARY (ALWAYS design shots around these real PBR photogrammetry assets so ZERO crude primitive boxes are ever built!):\n{avail_models_str}\n\n"
+            f"Generate exactly {count} distinct, photorealistic ArchViz/Cinema 3D World-Model training shot blueprints.\n"
             "Return strictly a JSON object with key `shots` (a list of length " + str(count) + "), where each shot has:\n"
             "{\n"
             '  "title_cn": "简短中文标题",\n'
-            '  "archetype": "英文场景类型标识符(如 cyber_bridge_drone / glass_greenhouse_arm / clockwork_dolly_zoom)",\n'
-            '  "subject_cn": "核心动态主体描述",\n'
-            '  "scene_cn": "三维空间场景描述",\n'
-            '  "camera_mode": "运镜方式(如 fpv_arch_flythrough / banked_orbit / dolly_zoom / crane_reveal)",\n'
-            '  "hero_kinematics": "主体随时间 t∈[0,1] 的具体三维物理运动描述（保持在半径 10m 内平滑运动）",\n'
-            '  "architecture_elements": ["至少4个标志性建筑或环境元素"],\n'
-            '  "lighting": {"name": "英文光影名", "sun_elev_deg": 24, "sun_rgb": [1.0, 0.78, 0.48], "bg_rgb": [0.08, 0.12, 0.18], "sun_energy": 5.5, "bg_strength": 1.0},\n'
-            '  "palette": {"name": "英文配色名", "hero_rgb": [0.16, 0.36, 0.75], "accent_rgb": [0.05, 0.9, 1.0], "env_rgb": [0.22, 0.25, 0.30]},\n'
-            '  "world_model_goal": "该镜头重点训练世界模型的哪项能力(如 3D遮挡恒存 / 因果物理碰撞 / 6-DoF大视角透视)"\n'
+            '  "archetype": "英文场景类型标识符(如 sunlit_oak_living_room / industrial_workshop_cart / twilight_street_car / vintage_director_studio)",\n'
+            '  "stage_style": "interior_wood 或 industrial_concrete 或 outdoor_asphalt 或 studio_cyc",\n'
+            '  "selected_assets": ["从上方真实资产库选出 5-8 个 asset_id"],\n'
+            '  "subject_cn": "核心主体与台面陈设描述（1:1真实物理比例）",\n'
+            '  "scene_cn": "真实建筑/室内/工坊/街道空间氛围描述",\n'
+            '  "camera_mode": "顺滑电影运镜(如 front_dolly_arc / low_angle_slider / studio_orbit_push)",\n'
+            '  "hero_kinematics": "主体物理状态与镜头平滑运动描述（35-70度前半球安全弧线，无遮挡）",\n'
+            '  "architecture_elements": ["真实地板材质、背景墙面、自然光/柔光灯具、真实家具与道具"],\n'
+            '  "lighting": {"name": "英文光影名", "sun_elev_deg": 28, "sun_rgb": [1.0, 0.90, 0.78], "bg_rgb": [0.12, 0.14, 0.18], "sun_energy": 2.5, "bg_strength": 1.0},\n'
+            '  "palette": {"name": "英文配色名", "hero_rgb": [0.35, 0.25, 0.18], "accent_rgb": [0.85, 0.68, 0.38], "env_rgb": [0.22, 0.22, 0.24]},\n'
+            '  "world_model_goal": "该镜头重点训练世界模型的哪项能力(如 3D几何一致与遮挡恒存 / 材质光影反演 / 6-DoF平滑透视)"\n'
             "}\n"
-            "IMPORTANT: sun_elev_deg MUST be between 18 and 55 (never negative!)."
+            "IMPORTANT: sun_elev_deg MUST be between 18 and 55."
         )
         plan = call_gemini(director_prompt, expect_json=True, temperature=0.55)
         shots = plan.get("shots", [])[:count]

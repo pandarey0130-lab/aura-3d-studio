@@ -32,10 +32,11 @@ class SceneSDK:
         self.cam_target = Vector((0.0, 0.0, 1.4))
         self._cam_aim_fn = None
         self._hdri_loaded = False
-        self.assets_dir = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets"))
+        self._stage_built = False
+        self.assets_dir = os.environ.get("AURA_ASSETS_DIR") or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets"))
 
     def _resolve_asset_path(self, ref: str) -> str:
-        """Resolve ASCII asset_id, relative path under assets/, or absolute path (auto-healing CJK typos)."""
+        """Resolve ASCII asset_id, relative path under assets/, SQLite registry, or absolute path."""
         if not ref:
             return ""
         if os.path.isfile(ref):
@@ -58,11 +59,28 @@ class SceneSDK:
                             return fp
             except Exception:
                 pass
-        # Walk assets_dir by basename as final fallback
-        if base_target and os.path.isdir(self.assets_dir):
+        # Lookup directly in SQLite factory_state.db (picks up newly installed PolyHaven Store assets immediately!)
+        try:
+            import sqlite3
+            data_dir = os.environ.get("AURA_DATA_DIR") or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "workspace_data"))
+            db_path = os.path.join(data_dir, "factory_state.db")
+            if os.path.isfile(db_path):
+                conn = sqlite3.connect(db_path, timeout=5.0)
+                row = conn.execute("SELECT file_path FROM assets WHERE asset_id = ? LIMIT 1", (ref,)).fetchone()
+                if not row:
+                    row = conn.execute("SELECT file_path FROM assets WHERE LOWER(asset_id) = ? LIMIT 1", (ref.lower(),)).fetchone()
+                conn.close()
+                if row and row[0] and os.path.isfile(row[0]):
+                    return row[0]
+        except Exception:
+            pass
+        # Walk assets_dir by basename or slug match as final fallback
+        slug_norm = ref.lower().replace("ph_model_", "").replace("ph_hdri_", "").replace("local_", "")
+        if os.path.isdir(self.assets_dir):
             for root, _, files in os.walk(self.assets_dir):
                 for fn in files:
-                    if fn.lower() == base_target:
+                    fl = fn.lower()
+                    if fl == base_target or (slug_norm and fl.startswith(slug_norm) and fl.endswith((".gltf", ".glb", ".hdr", ".exr", ".fbx", ".obj", ".blend"))):
                         return os.path.join(root, fn)
         return ref
 
@@ -160,8 +178,211 @@ class SceneSDK:
     def track(self, obj):
         self.tracked.append(obj)
 
-    def load_asset(self, file_path, name="Imported_Asset", loc=(0, 0, 0), target_height=2.0, rot=(0, 0, 0)):
-        """Load a REAL external .glb/.gltf/.fbx/.obj/.blend 3D asset (by asset_id, relative path, or full path)."""
+    def area_light(self, name, loc, aim=(0, 0, 0.8), size=2.4, rgb=(1.0, 0.96, 0.92), energy=220.0):
+        ld = bpy.data.lights.new(name, type="AREA")
+        ld.color = rgb
+        ld.energy = float(energy)
+        ld.size = float(size)
+        o = bpy.data.objects.new(name, ld)
+        bpy.context.collection.objects.link(o)
+        o.location = Vector(loc)
+        direction = (Vector(aim) - Vector(loc)).normalized()
+        if direction.length > 1e-4:
+            o.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+        return o
+
+    def _collect_meshes(self, root):
+        res = []
+        stack = [root]
+        while stack:
+            cur = stack.pop()
+            if cur is None:
+                continue
+            if cur.type == "MESH":
+                res.append(cur)
+            stack.extend(list(cur.children))
+        return res
+
+    def get_bounds(self, obj) -> dict:
+        """Return accurate world-space bounding box of any single mesh or imported asset hierarchy."""
+        bpy.context.view_layer.update()
+        meshes = self._collect_meshes(obj)
+        if not meshes:
+            p = obj.matrix_world.translation
+            return {"min_x": p.x, "max_x": p.x, "min_y": p.y, "max_y": p.y, "min_z": p.z, "max_z": p.z, "cx": p.x, "cy": p.y, "cz": p.z, "sx": 0.0, "sy": 0.0, "sz": 0.0}
+        ws = [m.matrix_world @ Vector(c) for m in meshes for c in m.bound_box]
+        min_x, max_x = min(v.x for v in ws), max(v.x for v in ws)
+        min_y, max_y = min(v.y for v in ws), max(v.y for v in ws)
+        min_z, max_z = min(v.z for v in ws), max(v.z for v in ws)
+        return {
+            "min_x": min_x, "max_x": max_x,
+            "min_y": min_y, "max_y": max_y,
+            "min_z": min_z, "max_z": max_z,
+            "cx": 0.5 * (min_x + max_x),
+            "cy": 0.5 * (min_y + max_y),
+            "cz": 0.5 * (min_z + max_z),
+            "sx": max_x - min_x,
+            "sy": max_y - min_y,
+            "sz": max_z - min_z,
+        }
+
+    def place_on_top(self, child, support_obj, offset_xy=(0.0, 0.0), sink=0.003):
+        """Physically snap `child` flush onto the top surface of `support_obj` with safe edge clamping (ZERO floating!)."""
+        sb = self.get_bounds(support_obj)
+        cb = self.get_bounds(child)
+        # Clamp offset inside safe tabletop interior so props never overhang in mid-air
+        lim_x = max(0.0, sb["sx"] * 0.34 - cb["sx"] * 0.25)
+        lim_y = max(0.0, sb["sy"] * 0.34 - cb["sy"] * 0.25)
+        ox = max(-lim_x, min(lim_x, float(offset_xy[0])))
+        oy = max(-lim_y, min(lim_y, float(offset_xy[1])))
+        target_x = sb["cx"] + ox
+        target_y = sb["cy"] + oy
+        target_z = sb["max_z"] - float(sink)
+        child.location = (
+            child.location.x + (target_x - cb["cx"]),
+            child.location.y + (target_y - cb["cy"]),
+            child.location.z + (target_z - cb["min_z"]),
+        )
+        bpy.context.view_layer.update()
+        return child
+
+    def _make_pbr_procedural_mat(self, style: str, is_wall: bool = False):
+        m = bpy.data.materials.new(f"PBR_{style}_{'wall' if is_wall else 'floor'}")
+        m.use_nodes = True
+        nt = m.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        tc = nt.nodes.new("ShaderNodeTexCoord")
+        mp = nt.nodes.new("ShaderNodeMapping")
+        nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
+
+        noise = nt.nodes.new("ShaderNodeTexNoise")
+        noise.inputs["Detail"].default_value = 8.0
+        noise.inputs["Roughness"].default_value = 0.62
+        nt.links.new(mp.outputs["Vector"], noise.inputs["Vector"])
+
+        ramp = nt.nodes.new("ShaderNodeValToRGB")
+        rough_map = nt.nodes.new("ShaderNodeMapRange")
+        bump = nt.nodes.new("ShaderNodeBump")
+        bump.inputs["Distance"].default_value = 0.012
+
+        if is_wall:
+            if style == "industrial_concrete":
+                mp.inputs["Scale"].default_value = (1.5, 1.5, 1.5)
+                noise.inputs["Scale"].default_value = 3.2
+                ramp.color_ramp.elements[0].color = (0.14, 0.15, 0.17, 1.0)
+                ramp.color_ramp.elements[1].color = (0.24, 0.25, 0.27, 1.0)
+                rough_map.inputs["To Min"].default_value = 0.55
+                rough_map.inputs["To Max"].default_value = 0.85
+                bump.inputs["Strength"].default_value = 0.18
+            else:
+                mp.inputs["Scale"].default_value = (1.8, 1.8, 1.8)
+                noise.inputs["Scale"].default_value = 4.5
+                ramp.color_ramp.elements[0].color = (0.58, 0.55, 0.50, 1.0)
+                ramp.color_ramp.elements[1].color = (0.68, 0.65, 0.60, 1.0)
+                rough_map.inputs["To Min"].default_value = 0.72
+                rough_map.inputs["To Max"].default_value = 0.90
+                bump.inputs["Strength"].default_value = 0.08
+            nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+            nt.links.new(noise.outputs["Fac"], rough_map.inputs["Value"])
+            nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+        elif style == "interior_wood":
+            # Realistic warm oak wood planks with grain, plank mortar & satin sheen
+            brick = nt.nodes.new("ShaderNodeTexBrick")
+            brick.offset = 0.5
+            brick.inputs["Scale"].default_value = 1.6
+            brick.inputs["Brick Width"].default_value = 1.6
+            brick.inputs["Row Height"].default_value = 0.22
+            brick.inputs["Mortar Size"].default_value = 0.006
+            brick.inputs["Mortar Smooth"].default_value = 0.2
+            brick.inputs["Color1"].default_value = (0.26, 0.16, 0.09, 1.0)
+            brick.inputs["Color2"].default_value = (0.17, 0.10, 0.055, 1.0)
+            brick.inputs["Mortar"].default_value = (0.04, 0.025, 0.015, 1.0)
+            nt.links.new(mp.outputs["Vector"], brick.inputs["Vector"])
+
+            grain_mp = nt.nodes.new("ShaderNodeMapping")
+            grain_mp.inputs["Scale"].default_value = (1.0, 9.0, 1.0)
+            nt.links.new(mp.outputs["Vector"], grain_mp.inputs["Vector"])
+            noise.inputs["Scale"].default_value = 5.5
+            nt.links.new(grain_mp.outputs["Vector"], noise.inputs["Vector"])
+
+            mix = nt.nodes.new("ShaderNodeMix")
+            mix.data_type = "RGBA"
+            mix.blend_type = "MULTIPLY"
+            mix.inputs["Factor"].default_value = 0.35
+            nt.links.new(brick.outputs["Color"], mix.inputs[6])
+            ramp.color_ramp.elements[0].color = (0.72, 0.68, 0.65, 1.0)
+            ramp.color_ramp.elements[1].color = (1.0, 0.98, 0.95, 1.0)
+            nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+            nt.links.new(ramp.outputs["Color"], mix.inputs[7])
+            nt.links.new(mix.outputs[2], bsdf.inputs["Base Color"])
+
+            rough_map.inputs["To Min"].default_value = 0.26
+            rough_map.inputs["To Max"].default_value = 0.46
+            nt.links.new(noise.outputs["Fac"], rough_map.inputs["Value"])
+            nt.links.new(rough_map.outputs["Result"], bsdf.inputs["Roughness"])
+
+            bump.inputs["Strength"].default_value = 0.16
+            nt.links.new(brick.outputs["Fac"], bump.inputs["Height"])
+            nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+            nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+            return m
+        elif style == "outdoor_asphalt":
+            mp.inputs["Scale"].default_value = (3.5, 3.5, 3.5)
+            noise.inputs["Scale"].default_value = 18.0
+            noise.inputs["Detail"].default_value = 12.0
+            ramp.color_ramp.elements[0].color = (0.075, 0.078, 0.085, 1.0)
+            ramp.color_ramp.elements[1].color = (0.16, 0.165, 0.175, 1.0)
+            rough_map.inputs["To Min"].default_value = 0.52
+            rough_map.inputs["To Max"].default_value = 0.86
+            bump.inputs["Strength"].default_value = 0.30
+            nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+            nt.links.new(noise.outputs["Fac"], rough_map.inputs["Value"])
+            nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+        else:
+            # industrial_concrete / studio_cyc
+            mp.inputs["Scale"].default_value = (1.2, 1.2, 1.2)
+            noise.inputs["Scale"].default_value = 4.2
+            ramp.color_ramp.elements[0].color = (0.18, 0.185, 0.195, 1.0)
+            ramp.color_ramp.elements[1].color = (0.31, 0.315, 0.325, 1.0)
+            rough_map.inputs["To Min"].default_value = 0.34
+            rough_map.inputs["To Max"].default_value = 0.68
+            bump.inputs["Strength"].default_value = 0.20
+            nt.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+            nt.links.new(noise.outputs["Fac"], rough_map.inputs["Value"])
+            nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+
+        nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+        nt.links.new(rough_map.outputs["Result"], bsdf.inputs["Roughness"])
+        nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+        return m
+
+    def build_pbr_stage(self, style: str = "interior_wood", size: float = 24.0):
+        """Build a photorealistic PBR architectural floor + open-front backdrop + soft cinema area lights."""
+        self._stage_built = True
+        floor_mat = self._make_pbr_procedural_mat(style, is_wall=False)
+        self.box("Ground_PBR_Floor", (0, 0, -0.05), (size, size, 0.10), floor_mat, bevel=0.0)
+
+        if style in ("interior_wood", "industrial_concrete"):
+            wall_mat = self._make_pbr_procedural_mat(style, is_wall=True)
+            trim_mat = self.mat("Arch_Baseboard", (0.20, 0.14, 0.09) if style == "interior_wood" else (0.12, 0.13, 0.14), metallic=0.1, roughness=0.45)
+            # Open-front L-corner walls strictly behind y >= 3.2m and x <= -4.4m so camera corridor (y < 0) is 100% clear!
+            self.box("Stage_Back_Wall", (0.0, 3.6, 2.2), (12.0, 0.20, 4.4), wall_mat, bevel=0.0)
+            self.box("Stage_Back_Baseboard", (0.0, 3.49, 0.07), (12.0, 0.03, 0.14), trim_mat, bevel=0.005)
+            self.box("Stage_Side_Wall", (-4.8, 0.4, 2.2), (0.20, 6.6, 4.4), wall_mat, bevel=0.0)
+            self.box("Stage_Side_Baseboard", (-4.69, 0.4, 0.07), (0.03, 6.6, 0.14), trim_mat, bevel=0.005)
+            # Soft cinema window key + subtle cool fill + warm rim
+            self.area_light("Stage_SoftKey", (3.2, -2.6, 3.1), aim=(0.0, 0.2, 0.7), size=2.6, rgb=(1.0, 0.94, 0.86), energy=260.0)
+            self.area_light("Stage_CoolFill", (-3.0, -2.8, 2.4), aim=(0.0, 0.3, 0.7), size=3.2, rgb=(0.82, 0.90, 1.0), energy=110.0)
+        elif style == "studio_cyc":
+            self.area_light("Studio_KeyBox", (2.8, -2.4, 3.0), aim=(0.0, 0.0, 0.65), size=2.8, rgb=(1.0, 0.96, 0.91), energy=280.0)
+            self.area_light("Studio_RimBox", (-2.6, 2.4, 2.8), aim=(0.0, 0.0, 0.65), size=2.2, rgb=(0.86, 0.92, 1.0), energy=180.0)
+        return floor_mat
+
+    def load_asset(self, file_path, name="Imported_Asset", loc=(0, 0, 0), target_height=None, rot=(0, 0, 0)):
+        """Load a REAL external .glb/.gltf/.fbx/.obj/.blend 3D asset in 1:1 real-world meters (or target_height) with exact post-rotation grounding."""
         file_path = self._resolve_asset_path(str(file_path))
         if not os.path.isfile(file_path):
             raise FileNotFoundError(f"Asset file not found: {file_path}")
@@ -188,26 +409,26 @@ class SceneSDK:
         for o in imported:
             if o.parent is None:
                 o.parent = root
-        # Compute combined world bbox and normalize height + ground snap
+
+        # Apply rotation FIRST so grounding & centering account for rotated bounds accurately!
+        root.rotation_euler = rot
         bpy.context.view_layer.update()
+
         if meshes:
-            zs, xs, ys = [], [], []
-            for m in meshes:
-                for corner in m.bound_box:
-                    wc = m.matrix_world @ Vector(corner)
-                    xs.append(wc.x); ys.append(wc.y); zs.append(wc.z)
-            h = max(0.01, max(zs) - min(zs))
-            scale_f = float(target_height) / h
-            root.scale = (scale_f, scale_f, scale_f)
-            bpy.context.view_layer.update()
             ws = [m.matrix_world @ Vector(c) for m in meshes for c in m.bound_box]
+            h = max(0.01, max(v.z for v in ws) - min(v.z for v in ws))
+            if target_height is not None and float(target_height) > 0:
+                scale_f = float(target_height) / h
+                root.scale = (scale_f, scale_f, scale_f)
+                bpy.context.view_layer.update()
+                ws = [m.matrix_world @ Vector(c) for m in meshes for c in m.bound_box]
             min_z = min(v.z for v in ws)
             cx = (min(v.x for v in ws) + max(v.x for v in ws)) * 0.5
             cy = (min(v.y for v in ws) + max(v.y for v in ws)) * 0.5
             root.location = (loc[0] - cx, loc[1] - cy, loc[2] - min_z)
+            bpy.context.view_layer.update()
         else:
             root.location = loc
-        root.rotation_euler = rot
         return root
 
     def load_hdri(self, hdri_path, strength=1.0):
@@ -300,12 +521,23 @@ def parse_args():
 
 
 def make_clay_mat():
+    """Studio-grade matte white clay with Ambient Occlusion crevice shading (Pixar/ILM look)."""
     m = bpy.data.materials.new("MAT_CLAY_STUDIO")
     m.use_nodes = True
-    bsdf = m.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = (0.83, 0.83, 0.85, 1.0)
+    nt = m.node_tree
+    bsdf = nt.nodes.get("Principled BSDF")
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 8
+    ao.inputs["Distance"].default_value = 0.35
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].position = 0.15
+    ramp.color_ramp.elements[0].color = (0.50, 0.51, 0.54, 1.0)
+    ramp.color_ramp.elements[1].position = 0.85
+    ramp.color_ramp.elements[1].color = (0.86, 0.86, 0.88, 1.0)
+    nt.links.new(ao.outputs["AO"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
     bsdf.inputs["Metallic"].default_value = 0.0
-    bsdf.inputs["Roughness"].default_value = 0.65
+    bsdf.inputs["Roughness"].default_value = 0.62
     return m
 
 
@@ -538,8 +770,24 @@ def main():
     scene.render.fps = int(recipe["fps"])
     scene.frame_start = 1
     scene.frame_end = int(recipe["frames"])
+    # Cinema Color Management (AgX Medium High Contrast for photoreal filmic tone mapping)
+    try:
+        scene.view_settings.view_transform = "AgX"
+        scene.view_settings.look = "AgX - Medium High Contrast"
+        scene.view_settings.exposure = 0.0
+    except Exception:
+        try:
+            scene.view_settings.view_transform = "Filmic"
+        except Exception:
+            pass
     if scene.render.engine == "CYCLES":
         enable_cycles_gpu(scene)
+        scene.cycles.use_denoising = True
+    elif scene.render.engine == "BLENDER_EEVEE":
+        if hasattr(scene.eevee, "use_raytracing"):
+            scene.eevee.use_raytracing = True
+        if hasattr(scene.eevee, "use_gtao"):
+            scene.eevee.use_gtao = True
 
     setup_base_lighting(recipe.get("lighting", {}), is_clay=False)
 
@@ -550,16 +798,28 @@ def main():
     sdk = SceneSDK(recipe)
     mod.build_scene(sdk)
 
-    if scene.camera is None:
-        sdk.set_camera_keyframes(
-            lambda t: (8.0 * math.sin(-0.6 + 1.4 * t), -8.0 * math.cos(-0.6 + 1.4 * t), 3.0),
-            lambda t: (0.0, 0.0, 1.5),
-        )
-
     # Auto-load preferred HDRI from recipe if scene script didn't already load one
     pref_hdri = recipe.get("preferred_hdri_path")
     if pref_hdri and not sdk._hdri_loaded and os.path.isfile(pref_hdri):
-        sdk.load_hdri(pref_hdri, strength=1.05)
+        sdk.load_hdri(pref_hdri, strength=1.0)
+
+    # When a real HDRI + PBR architectural stage is active, soften the default outdoor fallback sun so HDRI & softboxes dominate cleanly!
+    if sdk._hdri_loaded and sdk._stage_built:
+        sun_o = bpy.data.objects.get("SunKey")
+        if sun_o and sun_o.type == "LIGHT":
+            sun_o.data.energy = 1.4
+        fill_o = bpy.data.objects.get("FillArea")
+        if fill_o and fill_o.type == "LIGHT":
+            fill_o.data.energy = 60.0
+        rim_o = bpy.data.objects.get("RimArea")
+        if rim_o and rim_o.type == "LIGHT":
+            rim_o.data.energy = 80.0
+
+    if scene.camera is None:
+        sdk.set_camera_keyframes(
+            lambda t: (3.2 * math.sin(-0.4 + 0.9 * t), -3.2 * math.cos(-0.4 + 0.9 * t), 1.45),
+            lambda t: (0.0, 0.0, 0.75),
+        )
 
     # Fast Pre-Flight Camera Occlusion Check (fails in <1s instead of wasting 150s rendering a blank wall!)
     check_frames = [1, max(1, recipe["frames"] // 2), recipe["frames"]]

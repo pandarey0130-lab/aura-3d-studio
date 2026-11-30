@@ -537,17 +537,17 @@ STUDIO_HTML = r"""<!doctype html>
       </div>
       <div class="composer-box">
         <input id="missionBrief" type="text"
-          value="生成一条世界模型训练样本：赛博暮光下，一架发光悬浮巡航无人机高速穿过巨型金属拱门，并在发光量子陀螺仪广场展开大角度侧倾环绕运镜"
-          placeholder="描述你想生产的 3D 世界模型场景、主体物理交互与镜头运动..." />
+          value="电影级写实室内世界模型样本：在温暖橡木地板与自然窗光（interior_wood）下，摆放真实扫描 CC0 现代布艺沙发、实木圆茶几、设计师扶手椅与热带绿植，茶几表面严丝合缝贴放复古莱卡胶片摄影机与黄铜提灯（1:1真实物理比例），相机在前半球安全距离执行 55 度电影滑轨缓入缓出环绕推镜"
+          placeholder="描述你想生产的写实 3D 世界模型场景（自动调用资产库真实扫描 PBR 模型与真实物理贴地约束）..." />
         <button class="btn btn-primary" id="btnLaunch" onclick="launchMission()"><span data-ic="play"></span>开始智能生产</button>
         <button class="btn btn-danger" id="btnStop" onclick="stopMission()" style="display:none;"><span data-ic="stop"></span>中止</button>
       </div>
       <div class="composer-meta">
         <div class="chip-row">
-          <button class="chip" onclick="usePreset('生成一条世界模型训练样本：赛博暮光下，一架发光悬浮巡航无人机高速穿过巨型金属拱门，并在发光量子陀螺仪广场展开大角度侧倾环绕运镜')">赛博无人机穿拱门</button>
-          <button class="chip" onclick="usePreset('生成一条世界模型训练样本：明亮的现代工业实验室内，六轴精密机械臂平稳抓取发光蓝色能量晶块并转运至右侧工位，低角度环绕跟拍')">工业机械臂抓取分拣</button>
-          <button class="chip" onclick="usePreset('生成一条世界模型训练样本：温暖光影下的精密钟楼大厅，多枚咬合齿轮与摆锤连续运转，镜头执行真·希区柯克变焦')">希区柯克变焦钟楼齿轮</button>
-          <button class="chip" onclick="usePreset('生成一条世界模型训练样本：金色夕阳下的现代城市高架街区，流线型跑车沿街道平稳行驶，相机沿安全走廊低角度侧跟')">夕阳城市跑车侧跟</button>
+          <button class="chip" onclick="usePreset('电影级写实室内世界模型样本：在温暖橡木地板与自然窗光（interior_wood）下，摆放真实扫描 CC0 现代布艺沙发、实木圆茶几、设计师扶手椅与热带绿植，茶几表面严丝合缝贴放复古莱卡胶片摄影机与黄铜提灯（1:1真实物理比例），相机在前半球安全距离执行 55 度电影滑轨缓入缓出环绕推镜')">暖光橡木客厅与胶片机</button>
+          <button class="chip" onclick="usePreset('工业级写实车间世界模型样本：在沧桑水泥地坪与工坊墙面（industrial_concrete）下，摆放真实扫描 CC0 钢铁货架、工业金属圆桶、电控配电箱、复古咖啡手推车与纸箱，台面贴放机械收银机与黄铜提灯，电影柔光慢速侧移推进运镜')">工业工坊货架与手推车</button>
+          <button class="chip" onclick="usePreset('写实街景暮光世界模型样本：在室外沥青街道与工业日落天空 HDRI（outdoor_asphalt）下，停放真实扫描 CC0 遮罩复古汽车，旁立铸铁街灯、工业金属桶与纸箱道具，相机低角度 50 度平滑电影环绕跟拍')">日落街头遮罩复古车</button>
+          <button class="chip" onclick="usePreset('复古导演工作室写实特写：在专业影棚 HDRI 与橡木地板（interior_wood）下，中央放置巴洛克古典木质控制台，台面使用 place_on_top 精准贴放复古胶片摄影机与黄铜提灯，两侧配皮质扶手椅与绿植，45 度舒缓电影弧线推镜')">复古巴洛克导演工作室</button>
         </div>
         <div class="inline-params">
           <span>执行节点</span><select id="mTargetNode"><option value="local">本地主机</option></select>
