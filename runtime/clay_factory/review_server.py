@@ -345,8 +345,16 @@ class StudioHandler(BaseHTTPRequestHandler):
 
 
 def start_review_server(host: str = "127.0.0.1", port: int = 8765):
+    from .asset_registry import init_default_registry
     init_db()
     os.makedirs(ASSETS_DIR, exist_ok=True)
+    # Auto-register starter & bundled CC0 3D models / HDRIs on first boot on any machine
+    conn = get_conn()
+    cnt = conn.execute("SELECT COUNT(*) as c FROM assets").fetchone()["c"]
+    conn.close()
+    if cnt == 0:
+        init_default_registry()
+    scan_directory_assets(ASSETS_DIR, "CC0")
     srv = ThreadingHTTPServer((host, port), StudioHandler)
     print(f"[AURA Studio] Apple-Pro Production OS running at http://{host}:{port}", flush=True)
     srv.serve_forever()
