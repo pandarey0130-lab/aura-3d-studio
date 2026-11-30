@@ -7,6 +7,7 @@
 **6-Agent Autonomous 3D Clay & World-Model 4D Data Production Engine**  
 *One-Sentence Natural Language → 3D Scene Coding → 6-Channel 0-Frame Synced Rendering → VLM Visual Self-Healing → Client-Ready Delivery*
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/pandarey0130-lab/aura-3d-studio/blob/main/colab/AURA_Studio_Colab_GPU.ipynb)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0071E3.svg)](./LICENSE)
 [![MCP Compatible](https://img.shields.io/badge/MCP-STDIO%20JSON--RPC%202.0-248A3D.svg)](./.mcp.json)
 [![Blender 5.2+](https://img.shields.io/badge/Blender-4.x%20%2F%205.2%2B-FF9F0A.svg)](https://www.blender.org/)

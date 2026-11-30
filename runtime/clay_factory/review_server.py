@@ -283,13 +283,16 @@ class StudioHandler(BaseHTTPRequestHandler):
 
         try:
             if parsed.path == "/api/agents/launch":
+                req_eng = payload.get("engine") or os.environ.get("AURA_DEFAULT_ENGINE", "BLENDER_EEVEE")
+                if os.environ.get("AURA_DEFAULT_ENGINE") == "CYCLES" and not os.environ.get("DISPLAY"):
+                    req_eng = "CYCLES"
                 res = launch_mission_async(
                     brief=payload["brief"],
                     batch_name=payload.get("batch_name", "WM_AI_STUDIO"),
                     count=int(payload.get("count", 1)),
                     resolution=payload.get("resolution", "640x360"),
                     duration_sec=float(payload.get("duration_sec", 1.5)),
-                    engine=payload.get("engine", "BLENDER_EEVEE"),
+                    engine=req_eng,
                     preferred_hdri_id=payload.get("preferred_hdri_id", "AUTO"),
                 )
                 self._send_json(res)

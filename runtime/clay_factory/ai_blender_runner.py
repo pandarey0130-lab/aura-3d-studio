@@ -497,6 +497,32 @@ def export_4d_gt(cam_obj, tracked, recipe, out_dir):
         json.dump({"job_id": recipe["job_id"], "fps": recipe["fps"], "frames": obj_frames}, fp, indent=2)
 
 
+def enable_cycles_gpu(scene):
+    """Auto-enable NVIDIA OPTIX / CUDA or Apple METAL GPU for headless Cycles raytracing (Colab T4/L4/A100 ready)."""
+    scene.cycles.device = "GPU"
+    scene.cycles.use_denoising = True
+    if hasattr(scene.cycles, "use_adaptive_sampling"):
+        scene.cycles.use_adaptive_sampling = True
+    try:
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+        for backend in ("OPTIX", "CUDA", "METAL"):
+            try:
+                prefs.compute_device_type = backend
+                prefs.get_devices()
+                gpus = [d for d in prefs.devices if d.type != "CPU"]
+                if gpus:
+                    for d in prefs.devices:
+                        d.use = (d.type != "CPU")
+                    print(f"[CYCLES_GPU] Active backend={backend} | devices={[d.name for d in gpus]}")
+                    return backend
+            except Exception:
+                continue
+    except Exception as exc:
+        print(f"[CYCLES_GPU] Fallback to CPU ({exc})")
+    scene.cycles.device = "CPU"
+    return "CPU"
+
+
 def main():
     args = parse_args()
     with open(args.recipe, "r", encoding="utf-8") as f:
@@ -505,7 +531,7 @@ def main():
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    scene.render.engine = recipe.get("engine", "BLENDER_EEVEE")
+    scene.render.engine = recipe.get("engine", os.environ.get("AURA_DEFAULT_ENGINE", "BLENDER_EEVEE"))
     scene.render.resolution_x = int(recipe["width"])
     scene.render.resolution_y = int(recipe["height"])
     scene.render.resolution_percentage = 100
@@ -513,8 +539,7 @@ def main():
     scene.frame_start = 1
     scene.frame_end = int(recipe["frames"])
     if scene.render.engine == "CYCLES":
-        scene.cycles.device = "GPU"
-        scene.cycles.use_denoising = True
+        enable_cycles_gpu(scene)
 
     setup_base_lighting(recipe.get("lighting", {}), is_clay=False)
 
@@ -562,8 +587,9 @@ def main():
 
     export_4d_gt(scene.camera, sdk.tracked, recipe, args.out_dir)
 
-    # 1. Target pass
-    render_pass(scene, os.path.join(args.out_dir, "_tmp_target"), os.path.join(args.out_dir, "target.mp4"), args.ffmpeg, recipe["fps"], samples=24)
+    # 1. Target pass (48 samples for Cycles OptiX/CUDA photoreal + OIDN denoise; 24 for EEVEE)
+    tgt_samples = 48 if scene.render.engine == "CYCLES" else 24
+    render_pass(scene, os.path.join(args.out_dir, "_tmp_target"), os.path.join(args.out_dir, "target.mp4"), args.ffmpeg, recipe["fps"], samples=tgt_samples)
 
     # 2. Clay LOD2 pass + save clean .blend
     clay_mat = make_clay_mat()
@@ -581,15 +607,26 @@ def main():
         for o in hidden:
             o.hide_render = False
 
-    # 4. Optional World-Model 4D Depth + Normal passes
+    # 4. Optional World-Model 4D Depth + Normal passes (headless Colab safe: stay on 1-sample Cycles when engine=CYCLES!)
     if recipe.get("include_world_gt", True):
         prev_eng = scene.render.engine
-        scene.render.engine = "BLENDER_EEVEE"
         scene.view_settings.view_transform = "Raw"
+        if prev_eng == "CYCLES":
+            prev_bounces = scene.cycles.max_bounces
+            prev_denoise = scene.cycles.use_denoising
+            scene.cycles.max_bounces = 0
+            scene.cycles.use_denoising = False
+            gt_samples = 1
+        else:
+            scene.render.engine = "BLENDER_EEVEE"
+            gt_samples = 4
         override_all_mesh_mats(make_depth_mat(1.0, 26.0))
-        render_pass(scene, os.path.join(args.out_dir, "_tmp_depth"), os.path.join(args.out_dir, "aux_depth.mp4"), args.ffmpeg, recipe["fps"], samples=4)
+        render_pass(scene, os.path.join(args.out_dir, "_tmp_depth"), os.path.join(args.out_dir, "aux_depth.mp4"), args.ffmpeg, recipe["fps"], samples=gt_samples)
         override_all_mesh_mats(make_normal_mat())
-        render_pass(scene, os.path.join(args.out_dir, "_tmp_normal"), os.path.join(args.out_dir, "aux_normal.mp4"), args.ffmpeg, recipe["fps"], samples=4)
+        render_pass(scene, os.path.join(args.out_dir, "_tmp_normal"), os.path.join(args.out_dir, "aux_normal.mp4"), args.ffmpeg, recipe["fps"], samples=gt_samples)
+        if prev_eng == "CYCLES":
+            scene.cycles.max_bounces = prev_bounces
+            scene.cycles.use_denoising = prev_denoise
         scene.render.engine = prev_eng
 
     print(f"[AI_BLENDER_RUNNER] Done -> {args.out_dir}")
