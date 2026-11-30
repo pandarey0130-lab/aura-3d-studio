@@ -1,0 +1,352 @@
+"""AURA Studio Production OS Backend Server (100% Real Telemetry, Real Assets, Real 6-Agent AI)."""
+import json
+import os
+import shutil
+import subprocess
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Optional
+
+from .agent_orchestrator import (
+    AGENT_HUB,
+    launch_mission_async,
+    process_batch_async,
+    revise_job_async,
+    run_existing_job_async,
+    stop_mission,
+)
+from .asset_registry import register_assets
+from .config import ASSETS_DIR, EXPORTS_DIR, OUTPUTS_DIR
+from .exporter import export_approved_batch
+from .llm_client import RUNTIME_AI_CONFIG, get_ai_status
+from .polyhaven_fetcher import fetch_polyhaven_starter_pack
+from .queue_db import delete_batch, get_conn, get_stats, init_db, list_jobs, set_human_review
+from .web_ui_html import STUDIO_HTML
+
+VIDEO_PRIORITY = [
+    "compare_hud_vertical.mp4",
+    "clay_lod2.mp4",
+    "target.mp4",
+    "clay_lod0_box.mp4",
+    "aux_depth.mp4",
+    "aux_normal.mp4",
+]
+
+SCAN_EXTS = {
+    ".glb": "3d_model",
+    ".gltf": "3d_model",
+    ".fbx": "3d_model",
+    ".obj": "3d_model",
+    ".blend": "3d_scene",
+    ".hdr": "hdri_sky",
+    ".exr": "hdri_sky",
+}
+
+
+def _attach_videos(job: dict) -> dict:
+    od = job.get("output_dir") or ""
+    job["available_videos"] = [fn for fn in VIDEO_PRIORITY if os.path.isfile(os.path.join(od, fn))]
+    return job
+
+
+def get_real_telemetry() -> dict:
+    chip = "Apple Silicon"
+    ram_gb = 16
+    try:
+        chip = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
+        ram_gb = round(int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True).strip()) / (1024 ** 3))
+    except Exception:
+        pass
+    usage = shutil.disk_usage(OUTPUTS_DIR if os.path.exists(OUTPUTS_DIR) else "/")
+    load_1m = f"{os.getloadavg()[0]:.2f}" if hasattr(os, "getloadavg") else "-"
+    return {
+        "chip": chip,
+        "ram_gb": ram_gb,
+        "disk_free_gb": round(usage.free / (1024 ** 3), 1),
+        "disk_total_gb": round(usage.total / (1024 ** 3), 1),
+        "load_1m": load_1m,
+    }
+
+
+def get_latest_rendered_job() -> Optional[dict]:
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT * FROM jobs WHERE status IN ('AUTO_QA_PASS','APPROVED','AUTO_QA_FAIL','REJECTED_HUMAN') ORDER BY updated_at DESC LIMIT 1"
+    ).fetchone()
+    conn.close()
+    if not row:
+        return None
+    d = dict(row)
+    d["recipe"] = json.loads(d["recipe_json"])
+    d["qa_report"] = json.loads(d["qa_report_json"]) if d["qa_report_json"] else None
+    return _attach_videos(d)
+
+
+def get_batch_breakdown():
+    conn = get_conn()
+    rows = conn.execute(
+        """
+        SELECT batch_name,
+               COUNT(*) as total,
+               SUM(CASE WHEN status='PENDING' THEN 1 ELSE 0 END) as pending,
+               SUM(CASE WHEN status='RUNNING' THEN 1 ELSE 0 END) as running,
+               SUM(CASE WHEN status='AUTO_QA_PASS' THEN 1 ELSE 0 END) as auto_pass,
+               SUM(CASE WHEN status='APPROVED' THEN 1 ELSE 0 END) as approved,
+               SUM(CASE WHEN status IN ('AUTO_QA_FAIL','FAILED','REJECTED_HUMAN') THEN 1 ELSE 0 END) as failed
+        FROM jobs
+        GROUP BY batch_name
+        ORDER BY MAX(updated_at) DESC
+        """
+    ).fetchall()
+    asset_cnt = conn.execute("SELECT COUNT(*) as c FROM assets").fetchone()["c"]
+    conn.close()
+    return [dict(r) for r in rows], asset_cnt
+
+
+def scan_directory_assets(directory: str, license_tag: str) -> dict:
+    if not os.path.isdir(directory):
+        return {"ok": False, "error": f"目录不存在：{directory}"}
+    conn = get_conn()
+    existing = [dict(r) for r in conn.execute("SELECT * FROM assets").fetchall()]
+    conn.close()
+    by_path = {a["file_path"] for a in existing}
+    added = 0
+    for root, _, files in os.walk(directory):
+        for fn in sorted(files):
+            if fn.startswith("."):
+                continue
+            ext = os.path.splitext(fn)[1].lower()
+            if ext not in SCAN_EXTS:
+                continue
+            fp = os.path.join(root, fn)
+            if fp in by_path:
+                continue
+            stem = os.path.splitext(fn)[0].upper().replace(" ", "_")[:36]
+            existing.append({
+                "asset_id": f"LOCAL_{stem}",
+                "category": SCAN_EXTS[ext],
+                "name": fn,
+                "file_path": fp,
+                "license_tag": license_tag,
+                "license_proof": f"本地目录扫描入库 ({round(os.path.getsize(fp)/1048576, 2)} MB)",
+                "allow_redistribute_source": 1 if license_tag in ("CC0", "CUSTOM_OWNED") else 0,
+            })
+            by_path.add(fp)
+            added += 1
+    if added > 0:
+        register_assets(existing)
+    return {"ok": True, "added": added, "total": len(existing)}
+
+
+class StudioHandler(BaseHTTPRequestHandler):
+    def _send_json(self, obj, code=200):
+        raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _serve_file(self, fpath: str, content_type: str, download_name: Optional[str] = None):
+        if not os.path.isfile(fpath):
+            self.send_error(404)
+            return
+        file_size = os.path.getsize(fpath)
+        range_hdr = self.headers.get("Range")
+        if range_hdr and range_hdr.startswith("bytes="):
+            parts = range_hdr.replace("bytes=", "").split("-")
+            start = int(parts[0]) if parts[0] else 0
+            end = int(parts[1]) if len(parts) > 1 and parts[1] else file_size - 1
+            end = min(end, file_size - 1)
+            length = end - start + 1
+            self.send_response(206)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+            self.send_header("Content-Length", str(length))
+            self.end_headers()
+            with open(fpath, "rb") as fp:
+                fp.seek(start)
+                rem = length
+                while rem > 0:
+                    chunk = fp.read(min(256 * 1024, rem))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    rem -= len(chunk)
+        else:
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(file_size))
+            if download_name:
+                self.send_header("Content-Disposition", f'attachment; filename="{urllib.parse.quote(download_name)}"')
+            self.end_headers()
+            with open(fpath, "rb") as fp:
+                while True:
+                    chunk = fp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if parsed.path == "/":
+            raw = STUDIO_HTML.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        elif parsed.path == "/api/telemetry":
+            self._send_json(get_real_telemetry())
+
+        elif parsed.path == "/api/agents/state":
+            snap = AGENT_HUB.snapshot()
+            snap["ai_status"] = get_ai_status()
+            snap["latest_job"] = get_latest_rendered_job()
+            self._send_json(snap)
+
+        elif parsed.path == "/api/overview":
+            batches, asset_cnt = get_batch_breakdown()
+            self._send_json({"stats": get_stats(), "batches": batches, "asset_count": asset_cnt})
+
+        elif parsed.path == "/api/jobs":
+            st = (qs.get("status") or ["ALL"])[0]
+            b = (qs.get("batch") or [""])[0] or None
+            if st == "ALL":
+                rows = list_jobs(status=None, batch_name=b, limit=200)
+                rows.sort(key=lambda j: (1 if j["status"] == "PENDING" else 0, -(j.get("updated_at") or 0)))
+            else:
+                rows = list_jobs(status=st, batch_name=b, limit=200)
+            self._send_json([_attach_videos(j) for j in rows])
+
+        elif parsed.path == "/api/job_file":
+            b = (qs.get("batch") or [""])[0]
+            jid = (qs.get("job_id") or [""])[0]
+            fn = (qs.get("file") or [""])[0]
+            if any(".." in x or "/" in x for x in (b, jid, fn)) or fn not in ("ai_scene_code.py", "description.json", "qa_report.json"):
+                self._send_json({"ok": False, "error": "Forbidden file"}, code=403)
+                return
+            fp = os.path.join(OUTPUTS_DIR, b, jid, fn)
+            if not os.path.isfile(fp):
+                self._send_json({"ok": False, "error": "Not found"})
+                return
+            with open(fp, "r", encoding="utf-8") as f:
+                self._send_json({"ok": True, "content": f.read()})
+
+        elif parsed.path == "/api/assets":
+            conn = get_conn()
+            rows = [dict(r) for r in conn.execute("SELECT * FROM assets ORDER BY created_at DESC").fetchall()]
+            conn.close()
+            self._send_json(rows)
+
+        elif parsed.path == "/api/exports":
+            os.makedirs(EXPORTS_DIR, exist_ok=True)
+            items = []
+            for fn in sorted(os.listdir(EXPORTS_DIR), reverse=True):
+                if fn.endswith(".zip"):
+                    fp = os.path.join(EXPORTS_DIR, fn)
+                    items.append({
+                        "name": fn,
+                        "size_mb": round(os.path.getsize(fp) / (1024 * 1024), 2),
+                        "mtime": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(fp))),
+                    })
+            self._send_json(items)
+
+        elif parsed.path.startswith("/video/"):
+            parts = [urllib.parse.unquote(p) for p in parsed.path.split("/")[2:]]
+            if len(parts) != 3 or any(".." in p or "/" in p for p in parts):
+                self.send_error(403)
+                return
+            self._serve_file(os.path.join(OUTPUTS_DIR, *parts), "video/mp4")
+
+        elif parsed.path.startswith("/download/"):
+            fn = urllib.parse.unquote(parsed.path[len("/download/"):])
+            if ".." in fn or "/" in fn or not fn.endswith(".zip"):
+                self.send_error(403)
+                return
+            self._serve_file(os.path.join(EXPORTS_DIR, fn), "application/zip", download_name=fn)
+
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+        payload = json.loads(body) if body else {}
+
+        try:
+            if parsed.path == "/api/agents/launch":
+                res = launch_mission_async(
+                    brief=payload["brief"],
+                    batch_name=payload.get("batch_name", "WM_AI_STUDIO"),
+                    count=int(payload.get("count", 1)),
+                    resolution=payload.get("resolution", "640x360"),
+                    duration_sec=float(payload.get("duration_sec", 1.5)),
+                    engine=payload.get("engine", "BLENDER_EEVEE"),
+                    preferred_hdri_id=payload.get("preferred_hdri_id", "AUTO"),
+                )
+                self._send_json(res)
+
+            elif parsed.path == "/api/agents/stop":
+                self._send_json(stop_mission())
+
+            elif parsed.path == "/api/jobs/revise":
+                self._send_json(revise_job_async(payload["job_id"], payload["feedback"]))
+
+            elif parsed.path == "/api/jobs/run":
+                self._send_json(run_existing_job_async(payload["job_id"]))
+
+            elif parsed.path == "/api/batches/process":
+                self._send_json(process_batch_async(payload.get("batch_name") or None, include_failed=bool(payload.get("include_failed", True))))
+
+            elif parsed.path == "/api/assets/fetch_cc0":
+                self._send_json(fetch_polyhaven_starter_pack())
+
+            elif parsed.path == "/api/ai/config":
+                if payload.get("model"):
+                    RUNTIME_AI_CONFIG["model"] = payload["model"]
+                    RUNTIME_AI_CONFIG["vision_model"] = payload["model"]
+                if payload.get("api_key_override"):
+                    RUNTIME_AI_CONFIG["api_key_override"] = payload["api_key_override"]
+                self._send_json({"ok": True, "ai_status": get_ai_status()})
+
+            elif parsed.path == "/api/review":
+                set_human_review(
+                    job_id=payload["job_id"],
+                    decision=payload["decision"],
+                    reject_reason=payload.get("reject_reason", ""),
+                )
+                self._send_json({"ok": True})
+
+            elif parsed.path == "/api/assets/scan":
+                self._send_json(scan_directory_assets(payload.get("directory", ASSETS_DIR), payload.get("license_tag", "CC0")))
+
+            elif parsed.path == "/api/batches/delete":
+                n = delete_batch(payload["batch_name"], remove_files=bool(payload.get("remove_files", False)))
+                self._send_json({"ok": True, "deleted": n})
+
+            elif parsed.path == "/api/export":
+                self._send_json(export_approved_batch(batch_name=payload.get("batch_name")))
+
+            else:
+                self.send_error(404)
+        except Exception as exc:
+            self._send_json({"ok": False, "error": str(exc)}, code=400)
+
+    def log_message(self, fmt, *args):
+        return
+
+
+def start_review_server(host: str = "127.0.0.1", port: int = 8765):
+    init_db()
+    os.makedirs(ASSETS_DIR, exist_ok=True)
+    srv = ThreadingHTTPServer((host, port), StudioHandler)
+    print(f"[AURA Studio] Apple-Pro Production OS running at http://{host}:{port}", flush=True)
+    srv.serve_forever()

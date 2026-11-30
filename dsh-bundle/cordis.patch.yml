@@ -1,0 +1,32 @@
+[
+  {
+    "insert": [
+      {
+        "id": "mcp-aura-3d-studio",
+        "name": "@deepseek-ai/dsh-mcp-client",
+        "config": {
+          "serverName": "aura-3d-studio",
+          "transport": "stdio",
+          "command": "python3",
+          "args": [
+            "${PLUGIN_DIR}/mcp_server.py"
+          ],
+          "cwd": "${PLUGIN_DIR}",
+          "failOnStartupError": false,
+          "toolCallTimeoutMs": 300000
+        }
+      },
+      {
+        "id": "aura-3d-studio-skills",
+        "name": "@deepseek-ai/dsh-skill-filesystem",
+        "config": {
+          "providerName": "aura-3d-studio",
+          "includeDefaultRoots": false,
+          "customSkillDirs": [
+            "${PLUGIN_DIR}/skills"
+          ]
+        }
+      }
+    ]
+  }
+]

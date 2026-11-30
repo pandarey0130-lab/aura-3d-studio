@@ -1,0 +1,18 @@
+{
+  "name": "aura-3d-studio",
+  "version": "1.0.0",
+  "description": "Plan, code, render, visually audit, revise, and package 3D clay & photoreal Target pairs with 4D World-Model ground truth (Multi-LOD, Depth, Normal, OpenGL/OpenCV camera & object trajectories) using 6 autonomous Gemini 3 + Blender 5.2 agents.",
+  "skills": [
+    "./skills/"
+  ],
+  "mcpServers": "./.mcp.json",
+  "requires_local_executor": true,
+  "interface": {
+    "displayName": "AURA Studio 3D",
+    "shortDescription": "6-Agent 3D 白模与世界模型 4D 数据量产工厂",
+    "composerIcon": "./assets/logo.svg",
+    "composerIconDark": "./assets/logo-dark.svg",
+    "logo": "./assets/logo.svg",
+    "logoDark": "./assets/logo-dark.svg"
+  }
+}

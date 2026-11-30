@@ -1,0 +1,18 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "aura-3d-studio",
+  "displayName": "AURA Studio · 3D 世界模型白模生产工厂",
+  "version": "1.0.0",
+  "description": "面向世界模型与影视预演的 6-Agent 智能 3D 白模与 4D 真值数据量产插件：支持自然语言驱动 Blender 5.2 自动造景、真实 CC0 高模与 HDRI 载入、6 通道同步渲染（Target/白模LOD2/粗白模LOD0/Depth/Normal/竖屏HUD）、6 关量化与多模态 VLM 视觉审片自愈、人机协同定向修订与客户交付包一键导出。",
+  "author": "AURA Studio",
+  "logo": "assets/logo.svg",
+  "skills": "./skills",
+  "mcpServer": "./.mcp.json",
+  "mcpServers": "./.mcp.json",
+  "requires_local_executor": true,
+  "suggestedPrompts": [
+    "启动 AURA Studio 可视化控制台并检查当前 3D 资产库与样本状态",
+    "用 AURA Studio 生产 1 条 1280x720 4秒世界模型训练样本：使用本地 CC0 高精资产和实景 HDRI，执行 65 度平滑电影弧线环绕运镜",
+    "查看 AURA Studio 最新产出样本的 6 关量化 QA 与 VLM 视觉评分，并导出所有已终审通过的客户交付 ZIP"
+  ]
+}

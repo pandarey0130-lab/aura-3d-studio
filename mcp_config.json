@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "aura_3d_studio": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/mcp_server.py"
+      ]
+    }
+  }
+}

@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+*.blend1
+workspace_data/
+*.db
+*.db-wal
+*.db-shm
+*.mp4
+*.zip
+.env
