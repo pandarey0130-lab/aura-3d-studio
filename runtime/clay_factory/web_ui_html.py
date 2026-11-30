@@ -222,6 +222,23 @@ STUDIO_HTML = r"""<!doctype html>
   .dev-sub { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; display: flex; justify-content: space-between; gap: 6px; }
   @media (max-width: 1180px) { .device-grid { grid-template-columns: repeat(2, 1fr); } }
 
+  /* Multi-Node Fleet Control Plane */
+  .cluster-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .node-card {
+    background: var(--surface-subtle); border: 1.5px solid var(--border); border-radius: 13px;
+    padding: 12px 14px; cursor: pointer; transition: all .16s; position: relative;
+  }
+  .node-card:hover { border-color: var(--border-strong); background: var(--surface); }
+  .node-card.selected {
+    border-color: var(--accent); background: var(--surface);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .node-card.offline { opacity: 0.65; }
+  .node-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .node-name { font-size: 13px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 6px; }
+  .node-meta { font-size: 11.5px; color: var(--text-2); font-variant-numeric: tabular-nums; line-height: 1.5; }
+  .node-actions { display: flex; gap: 6px; margin-top: 9px; flex-wrap: wrap; }
+
   /* Director Composer (Apple Intelligence style clean bar) */
   .composer { margin-bottom: 20px; }
   .composer-box {
@@ -482,7 +499,10 @@ STUDIO_HTML = r"""<!doctype html>
       <button class="btn" onclick="pollAll()"><span data-ic="refresh"></span>同步状态</button>
     </div>
 
-    <!-- Real-Time Device & GPU Compute Telemetry (Auto-polled every 2s) -->
+    <!-- Multi-Node Fleet Control Plane (Local + Colab / Cloud GPUs) -->
+    <div class="device-card" id="clusterCard"></div>
+
+    <!-- Real-Time Device & GPU Compute Telemetry (Selected Node, Auto-polled every 2s) -->
     <div class="device-card" id="deviceCard"></div>
 
     <div class="kpi-strip" id="kpiStrip"></div>
@@ -508,6 +528,7 @@ STUDIO_HTML = r"""<!doctype html>
           <button class="chip" onclick="usePreset('生成一条世界模型训练样本：金色夕阳下的现代城市高架街区，流线型跑车沿街道平稳行驶，相机沿安全走廊低角度侧跟')">夕阳城市跑车侧跟</button>
         </div>
         <div class="inline-params">
+          <span>执行节点</span><select id="mTargetNode"><option value="local">本地主机</option></select>
           <span>批次</span><input id="mBatch" value="WM_AI_STUDIO" style="width:116px;" />
           <span>数量</span><select id="mCount"><option value="1" selected>1 条</option><option value="2">2 条</option><option value="3">3 条</option><option value="5">5 条</option></select>
           <span>画幅</span><select id="mRes"><option value="640x360" selected>640×360 快速验证</option><option value="1280x720">1280×720 HD</option><option value="1920x1080">1920×1080 FHD</option></select>
@@ -735,6 +756,8 @@ function mountIcons() {
 }
 
 let hubState = null;
+let clusterState = null;
+let selectedNodeId = 'local';
 let latestJob = null;
 let prodCh = 'compare_hud_vertical.mp4';
 let revJobs = [];
@@ -746,7 +769,7 @@ function esc(s) { return String(s || '').replace(/[&<>]/g, c => ({'&':'&amp;','<
 function toast(msg) {
   const t = document.getElementById('toast');
   t.textContent = msg; t.style.display = 'block';
-  clearTimeout(t._tm); t._tm = setTimeout(() => t.style.display = 'none', 3200);
+  clearTimeout(t._tm); t._tm = setTimeout(() => t.style.display = 'none', 3600);
 }
 
 function toggleTheme() {
@@ -770,38 +793,209 @@ function usePreset(text) {
   document.getElementById('missionBrief').focus();
 }
 
+function selectNode(nid) {
+  selectedNodeId = nid;
+  lastEvKey = '';
+  const sel = document.getElementById('mTargetNode');
+  if (sel && Array.from(sel.options).some(o => o.value === nid)) {
+    sel.value = nid;
+    const node = (clusterState?.nodes || []).find(n => n.node_id === nid);
+    const eng = document.getElementById('mEngine');
+    if (eng && node?.telemetry?.default_engine) eng.value = node.telemetry.default_engine;
+  }
+  pollAll();
+}
+
+function openAddNodeModal() {
+  document.getElementById('sheetTitle').textContent = '接入 Colab / 云端 GPU 算力节点';
+  document.getElementById('sheetBody').innerHTML = `
+    <div style="font-size:12.5px;color:var(--text-2);line-height:1.65;margin-bottom:14px;">
+      在 Google Colab 运行 <b>Cell 5（一键连接本地总控）</b>，复制输出的 1 行配对码贴入下方即可。<br>
+      接入后，本地总控会自动同步 Gemini API Key、每 2 秒监控云端 GPU / 显存 / 温度 / 6-Agent 进度，并支持一键拉取云端成片到本地硬盘。
+    </div>
+    <label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Colab 一键配对码（推荐）或远程节点 URL</label>
+    <input id="nodePairInp" class="inp" style="width:100%;margin-bottom:10px;" placeholder="粘贴 AURA_NODE::https://xxxx.trycloudflare.com::aura_wk_xxxx" />
+    <label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">自定义节点名称（可选，留空自动识别 GPU 型号）</label>
+    <input id="nodeNameInp" class="inp" style="width:100%;margin-bottom:16px;" placeholder="例如：Colab Pro+ Tesla T4 / A100" />
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn" onclick="closeSheet()">取消</button>
+      <button class="btn btn-primary" id="btnBindNode" onclick="submitAddNode()">测速并接入集群</button>
+    </div>
+  `;
+  document.getElementById('sheetBg').style.display = 'flex';
+  setTimeout(() => document.getElementById('nodePairInp')?.focus(), 50);
+}
+
+async function submitAddNode() {
+  const pairing_code = document.getElementById('nodePairInp').value.trim();
+  const name = document.getElementById('nodeNameInp').value.trim();
+  if (!pairing_code) return toast('请粘贴 Colab 配对码或节点 URL');
+  const btn = document.getElementById('btnBindNode');
+  btn.disabled = true; btn.textContent = '正在测速与同步 Key...';
+  try {
+    const res = await (await fetch('/api/cluster/add', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({pairing_code, name}),
+    })).json();
+    if (!res.ok) {
+      toast(res.error || '接入失败');
+      btn.disabled = false; btn.textContent = '测速并接入集群';
+      return;
+    }
+    closeSheet();
+    selectedNodeId = res.node_id;
+    toast(`已接入 ${res.name}（延迟 ${res.latency_ms}ms${res.key_synced ? ' · AI Key 已自动同步' : ''}）`);
+    pollAll();
+  } catch (e) {
+    toast('请求失败：' + e.message);
+    btn.disabled = false; btn.textContent = '测速并接入集群';
+  }
+}
+
+async function removeNode(nid, evt) {
+  if (evt) evt.stopPropagation();
+  if (!confirm('确认从总控集群中移除该远程算力节点？')) return;
+  await fetch('/api/cluster/remove', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({node_id: nid}),
+  });
+  if (selectedNodeId === nid) selectedNodeId = 'local';
+  toast('已移除远程节点');
+  pollAll();
+}
+
+async function pullRemoteJob(nid, batch, jobId, evt) {
+  if (evt) evt.stopPropagation();
+  toast(`正在从云端拉取 ${jobId}（6 通道视频 + 4D 轨迹 + .blend）到本地 SSD...`);
+  const res = await (await fetch('/api/cluster/pull_job', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({node_id: nid, batch_name: batch, job_id: jobId}),
+  })).json();
+  if (res.ok) {
+    toast(`拉取成功！${res.job_id}（${res.files_extracted} 文件 / ${res.size_mb} MB）已存入本地硬盘并入库审片台`);
+    latestJob = null;
+    pollAll();
+  } else {
+    toast(res.error || '拉取失败');
+  }
+}
+
+function renderCluster(cl) {
+  clusterState = cl;
+  const nodes = cl.nodes || [];
+  if (!nodes.some(n => n.node_id === selectedNodeId)) selectedNodeId = 'local';
+
+  // Sync Target Node dropdown without losing user's choice
+  const sel = document.getElementById('mTargetNode');
+  if (sel) {
+    const prev = sel.value;
+    const opts = [];
+    if (nodes.length > 1) opts.push(['auto', '自动调度（优先空闲云端 GPU）']);
+    nodes.forEach(n => {
+      const st = !n.online ? '离线' : ((n.agents?.running) ? '渲染中' : '空闲');
+      opts.push([n.node_id, `${n.name} (${st})`]);
+    });
+    const sig = opts.map(o => o.join('=')).join('|');
+    if (sel.dataset.sig !== sig) {
+      sel.dataset.sig = sig;
+      sel.innerHTML = opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
+      if (opts.some(([v]) => v === prev)) sel.value = prev;
+      else if (nodes.length > 1) sel.value = nodes[1].node_id;
+    }
+  }
+
+  document.getElementById('clusterCard').innerHTML = `
+    <div class="device-head">
+      <div class="device-head-left">
+        <span data-ic="layers">${ICONS.layers}</span>
+        <span>多机算力集群总控</span>
+        <span class="device-env-badge">${cl.online_nodes} / ${cl.total_nodes} 节点在线</span>
+        ${cl.remote_gpu_online > 0 ? `<span class="device-worker-badge busy"><span class="dot busy" style="margin:0;"></span>${cl.remote_gpu_online} 台云端 GPU 联动中</span>` : `<span class="device-worker-badge">点击右侧可接入 Colab / 云端 GPU</span>`}
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span style="font-size:11.5px;color:var(--text-3);">点击任意节点卡片即可切换监控其硬件与 6-Agent 实时进度</span>
+        <button class="btn btn-primary btn-sm" onclick="openAddNodeModal()"><span data-ic="sparkles">${ICONS.sparkles}</span>接入 Colab / 云端 GPU</button>
+      </div>
+    </div>
+    <div class="cluster-grid">
+      ${nodes.map(n => {
+        const t = n.telemetry || {};
+        const g = t.gpu || null;
+        const ag = n.agents || {};
+        const isSel = n.node_id === selectedNodeId;
+        const activeAgent = (ag.agents_meta || []).find(a => (ag.agent_states?.[a.id]?.status === 'WORKING' || ag.agent_states?.[a.id]?.status === 'HEALING'));
+        const statusStr = !n.online ? '离线' : (t.blender_active ? `Blender 渲染中 (${t.blender_workers[0].elapsed})` : (ag.running ? `执行中 · ${activeAgent ? activeAgent.name.replace(' Agent','') : '6-Agent'}` : '待命空闲'));
+        const hwLine = !n.online
+          ? `连接异常：${n.error || '超时'}`
+          : (g && g.vram_total_mb
+              ? `GPU ${g.util_pct ?? 0}% · 显存 ${g.vram_used_mb}/${g.vram_total_mb}MiB · ${g.temp_c}°C · 内存 ${t.ram_used_gb}/${t.ram_total_gb}G`
+              : `${t.cpu_model || t.chip} · 内存 ${t.ram_used_gb}/${t.ram_total_gb}GB · 可用 ${t.disk_free_gb}GB`);
+        const lj = ag.latest_job;
+        return `<div class="node-card ${isSel ? 'selected' : ''} ${!n.online ? 'offline' : ''}" onclick="selectNode('${esc(n.node_id)}')">
+          <div class="node-top">
+            <div class="node-name">
+              <span class="dot ${!n.online ? 'off' : (ag.running || t.blender_active ? 'busy' : '')}" style="margin:0;"></span>
+              <span>${esc(n.name)}</span>
+            </div>
+            <span class="status-pill" style="${!n.online ? 'color:var(--red);background:var(--red-soft);' : (ag.running || t.blender_active ? 'color:var(--accent);background:var(--accent-soft);' : 'color:var(--green);background:var(--green-soft);')}">${esc(statusStr)}</span>
+          </div>
+          <div class="node-meta">${esc(hwLine)}</div>
+          <div class="node-meta" style="color:var(--text-3);">
+            ${n.is_local ? '主控本机 · 0ms' : `延迟 ${n.latency_ms ?? '-'}ms · 已产出 ${n.stats?.total ?? 0} 条`}
+            ${lj ? ` · 最新 ${esc(lj.job_id)}` : ''}
+          </div>
+          ${!n.is_local ? `<div class="node-actions">
+            ${lj ? `<button class="btn btn-sm" onclick="pullRemoteJob('${esc(n.node_id)}','${esc(lj.batch_name)}','${esc(lj.job_id)}',event)">${ICONS.download}拉取 ${esc(lj.job_id)} 到本地</button>` : ''}
+            ${ag.running ? `<button class="btn btn-danger btn-sm" onclick="event.stopPropagation();stopNode('${esc(n.node_id)}')">中止云端</button>` : ''}
+            <button class="btn btn-sm" onclick="removeNode('${esc(n.node_id)}',event)">移除</button>
+          </div>` : ''}
+        </div>`;
+      }).join('')}
+    </div>
+  `;
+}
+
 async function pollAll() {
-  const [hub, ov, hw] = await Promise.all([
+  const [hub, ov, hw, cl] = await Promise.all([
     fetch('/api/agents/state').then(r => r.json()),
     fetch('/api/overview').then(r => r.json()),
     fetch('/api/telemetry').then(r => r.json()),
+    fetch('/api/cluster/status').then(r => r.json()).catch(() => null),
   ]);
   hubState = hub;
+  if (cl) renderCluster(cl);
 
-  // Sidebar live telemetry & AI status
+  // Determine which node is currently being monitored on the dashboard
+  const activeNode = (cl?.nodes || []).find(n => n.node_id === selectedNodeId && n.online && n.telemetry) || null;
+  const viewHw = activeNode ? activeNode.telemetry : hw;
+  const viewHub = (activeNode && !activeNode.is_local && activeNode.agents) ? activeNode.agents : hub;
+  const isRemoteView = !!(activeNode && !activeNode.is_local);
+
+  // Sidebar live telemetry & AI status (always reflects Local Master AI + selected node hardware)
   const ai = hub.ai_status;
-  const gpu = hw.gpu || null;
-  document.getElementById('aiDot').className = 'dot ' + (!ai.connected ? 'off' : (hub.running ? 'busy' : ''));
+  const gpu = viewHw.gpu || null;
+  const anyRunning = hub.running || (cl?.nodes || []).some(n => !n.is_local && n.online && n.agents?.running);
+  document.getElementById('aiDot').className = 'dot ' + (!ai.connected ? 'off' : (anyRunning ? 'busy' : ''));
   document.getElementById('aiModelShort').textContent = ai.model.replace('-preview', '');
-  document.getElementById('aiStatusTxt').textContent = !ai.connected ? '未配置' : (hub.running ? '执行中' : '在线');
-  document.getElementById('aiStatusTxt').style.color = !ai.connected ? 'var(--red)' : (hub.running ? 'var(--accent)' : 'var(--green)');
-  document.getElementById('hwChip').textContent = gpu ? gpu.name : hw.chip;
+  document.getElementById('aiStatusTxt').textContent = !ai.connected ? '未配置' : (anyRunning ? '集群执行中' : '在线');
+  document.getElementById('aiStatusTxt').style.color = !ai.connected ? 'var(--red)' : (anyRunning ? 'var(--accent)' : 'var(--green)');
+  document.getElementById('hwChip').textContent = gpu ? gpu.name : viewHw.chip;
   document.getElementById('hwMem').textContent = gpu && gpu.vram_total_mb
-    ? `${gpu.vram_used_gb}/${gpu.vram_total_gb}G · ${hw.ram_used_gb}/${hw.ram_total_gb}G`
-    : `${hw.ram_used_gb}/${hw.ram_total_gb} GB`;
-  document.getElementById('hwGpuState').textContent = hw.blender_active
-    ? `渲染中 (${hw.blender_workers[0].elapsed})`
-    : (gpu && gpu.util_pct !== null ? `GPU ${gpu.util_pct}% · ${gpu.temp_c}°C` : `负载 ${hw.load_1m}`);
-  document.getElementById('hwDisk').textContent = `${hw.disk_free_gb} / ${hw.disk_total_gb} GB`;
+    ? `${gpu.vram_used_gb}/${gpu.vram_total_gb}G · ${viewHw.ram_used_gb}/${viewHw.ram_total_gb}G`
+    : `${viewHw.ram_used_gb}/${viewHw.ram_total_gb} GB`;
+  document.getElementById('hwGpuState').textContent = viewHw.blender_active
+    ? `渲染中 (${viewHw.blender_workers[0].elapsed})`
+    : (gpu && gpu.util_pct !== null ? `GPU ${gpu.util_pct}% · ${gpu.temp_c}°C` : `负载 ${viewHw.load_1m}`);
+  document.getElementById('hwDisk').textContent = `${viewHw.disk_free_gb} / ${viewHw.disk_total_gb} GB`;
 
   // Auto-select Cycles GPU engine once when running on Colab / Linux NVIDIA GPU
-  if (!window._auraEngineSynced && hw.default_engine) {
+  if (!window._auraEngineSynced && viewHw.default_engine) {
     window._auraEngineSynced = true;
     const engSel = document.getElementById('mEngine');
-    if (engSel && hw.default_engine === 'CYCLES') engSel.value = 'CYCLES';
+    if (engSel && viewHw.default_engine === 'CYCLES') engSel.value = 'CYCLES';
   }
 
-  // Live Device & GPU Compute Telemetry Card (100% Real Hardware State)
+  // Live Device & GPU Compute Telemetry Card (Selected Node)
   const barCls = p => (p >= 85 ? 'hot' : (p >= 65 ? 'warn' : 'ok'));
   const gpuPct = gpu ? (gpu.util_pct !== null ? gpu.util_pct : gpu.vram_pct) : 0;
   const gpuTitle = gpu ? gpu.name : '未检测到独立 GPU';
@@ -812,23 +1006,23 @@ async function pollAll() {
     ? `${gpu.temp_c}°C · ${gpu.power_w}/${gpu.power_limit_w}W`
     : (gpu ? gpu.backend : '-');
 
-  const w0 = (hw.blender_workers && hw.blender_workers.length) ? hw.blender_workers[0] : null;
-  const workerBadgeCls = hw.blender_active ? 'device-worker-badge busy' : 'device-worker-badge';
+  const w0 = (viewHw.blender_workers && viewHw.blender_workers.length) ? viewHw.blender_workers[0] : null;
+  const workerBadgeCls = viewHw.blender_active ? 'device-worker-badge busy' : 'device-worker-badge';
   const workerBadgeTxt = w0
     ? `Blender 正在渲染 · PID ${w0.pid} · CPU ${w0.cpu_pct}% · ${w0.elapsed}`
-    : (hub.running ? 'Agent 编排 / VLM 质检运行中' : 'Blender 渲染进程待命');
-  const workerPct = w0 ? Math.min(100, Math.round(w0.cpu_pct / Math.max(1, hw.cpu_cores) * 100)) : (hub.running ? 35 : 0);
+    : (viewHub.running ? 'Agent 编排 / VLM 质检运行中' : 'Blender 渲染进程待命');
+  const workerPct = w0 ? Math.min(100, Math.round(w0.cpu_pct / Math.max(1, viewHw.cpu_cores) * 100)) : (viewHub.running ? 35 : 0);
 
   document.getElementById('deviceCard').innerHTML = `
     <div class="device-head">
       <div class="device-head-left">
         <span data-ic="cube">${ICONS.cube}</span>
-        <span>设备实时工作状态</span>
-        <span class="device-env-badge">${esc(hw.env_label || hw.os_name)}</span>
-        <span class="${workerBadgeCls}"><span class="dot ${hw.blender_active || hub.running ? 'busy' : ''}" style="margin:0;"></span>${esc(workerBadgeTxt)}</span>
+        <span>${isRemoteView ? `远程实时监控 · ${esc(activeNode.name)}` : '当前节点实时工作状态'}</span>
+        <span class="device-env-badge">${esc(viewHw.env_label || viewHw.os_name)}</span>
+        <span class="${workerBadgeCls}"><span class="dot ${viewHw.blender_active || viewHub.running ? 'busy' : ''}" style="margin:0;"></span>${esc(workerBadgeTxt)}</span>
       </div>
       <div style="font-size:11.5px;color:var(--text-3);font-variant-numeric:tabular-nums;">
-        节点 ${esc(hw.hostname || '-')} · ${esc(hw.blender_version || 'Blender')} · 实时心跳 ${esc(hw.server_time || '-')}（2s 同步）
+        节点 ${esc(viewHw.hostname || '-')} · ${esc(viewHw.blender_version || 'Blender')} · 实时心跳 ${esc(viewHw.server_time || '-')}（2s 同步）
       </div>
     </div>
     <div class="device-grid">
@@ -839,51 +1033,56 @@ async function pollAll() {
         <div class="dev-sub"><span>${esc(gpuSubL)}</span><span>${esc(gpuSubR)}</span></div>
       </div>
       <div class="dev-tile">
-        <div class="dev-top"><span class="dev-lbl">CPU 与系统内存</span><span class="dev-pct">${hw.ram_pct ?? 0}%</span></div>
-        <div class="dev-main" title="${esc(hw.cpu_model || hw.chip)}">${esc((hw.cpu_model || hw.chip) + ' · ' + (hw.cpu_cores || '-') + ' 核')}</div>
-        <div class="dev-bar"><i class="${barCls(hw.ram_pct || 0)}" style="width:${Math.max(2, hw.ram_pct || 0)}%"></i></div>
-        <div class="dev-sub"><span>内存 ${hw.ram_used_gb} / ${hw.ram_total_gb} GB</span><span>负载 ${hw.load_1m} / ${hw.load_5m || '-'}</span></div>
+        <div class="dev-top"><span class="dev-lbl">CPU 与系统内存</span><span class="dev-pct">${viewHw.ram_pct ?? 0}%</span></div>
+        <div class="dev-main" title="${esc(viewHw.cpu_model || viewHw.chip)}">${esc((viewHw.cpu_model || viewHw.chip) + ' · ' + (viewHw.cpu_cores || '-') + ' 核')}</div>
+        <div class="dev-bar"><i class="${barCls(viewHw.ram_pct || 0)}" style="width:${Math.max(2, viewHw.ram_pct || 0)}%"></i></div>
+        <div class="dev-sub"><span>内存 ${viewHw.ram_used_gb} / ${viewHw.ram_total_gb} GB</span><span>负载 ${viewHw.load_1m} / ${viewHw.load_5m || '-'}</span></div>
       </div>
       <div class="dev-tile">
-        <div class="dev-top"><span class="dev-lbl">渲染引擎与进程</span><span class="dev-pct">${hw.blender_active ? 'ACTIVE' : 'READY'}</span></div>
-        <div class="dev-main">${esc(hw.blender_version || 'Blender')} · ${esc(hw.default_engine || 'CYCLES')}</div>
-        <div class="dev-bar"><i class="${hw.blender_active ? 'ok' : ''}" style="width:${hw.blender_active ? Math.max(20, workerPct) : (hub.running ? 35 : 4)}%"></i></div>
+        <div class="dev-top"><span class="dev-lbl">渲染引擎与进程</span><span class="dev-pct">${viewHw.blender_active ? 'ACTIVE' : 'READY'}</span></div>
+        <div class="dev-main">${esc(viewHw.blender_version || 'Blender')} · ${esc(viewHw.default_engine || 'CYCLES')}</div>
+        <div class="dev-bar"><i class="${viewHw.blender_active ? 'ok' : ''}" style="width:${viewHw.blender_active ? Math.max(20, workerPct) : (viewHub.running ? 35 : 4)}%"></i></div>
         <div class="dev-sub"><span>${esc(gpu ? gpu.backend : 'CPU Backend')}</span><span>${w0 ? 'MEM ' + w0.mem_pct + '% · ' + w0.elapsed : '队列待命'}</span></div>
       </div>
       <div class="dev-tile">
-        <div class="dev-top"><span class="dev-lbl">工作区存储空间</span><span class="dev-pct">${hw.disk_pct ?? 0}%</span></div>
-        <div class="dev-main">可用 ${hw.disk_free_gb} GB / 共 ${hw.disk_total_gb} GB</div>
-        <div class="dev-bar"><i class="${barCls(hw.disk_pct || 0)}" style="width:${Math.max(2, hw.disk_pct || 0)}%"></i></div>
-        <div class="dev-sub"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(hw.output_dir || '')}">${esc(hw.output_dir || '-')}</span></div>
+        <div class="dev-top"><span class="dev-lbl">工作区存储空间</span><span class="dev-pct">${viewHw.disk_pct ?? 0}%</span></div>
+        <div class="dev-main">可用 ${viewHw.disk_free_gb} GB / 共 ${viewHw.disk_total_gb} GB</div>
+        <div class="dev-bar"><i class="${barCls(viewHw.disk_pct || 0)}" style="width:${Math.max(2, viewHw.disk_pct || 0)}%"></i></div>
+        <div class="dev-sub"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(viewHw.output_dir || '')}">${esc(viewHw.output_dir || '-')}</span></div>
       </div>
     </div>
   `;
 
   // Nav pills
   const c = ov.stats.counts || {};
-  document.getElementById('pillActive').textContent = hub.running ? '运行中' : '待命';
+  document.getElementById('pillActive').textContent = anyRunning ? '运行中' : '待命';
   document.getElementById('pillReview').textContent = (c.AUTO_QA_PASS || 0) + (c.AUTO_QA_FAIL || 0);
   document.getElementById('pillAssets').textContent = ov.asset_count;
   document.getElementById('pillApproved').textContent = c.APPROVED || 0;
 
-  // KPI strip (100% REAL data)
+  // KPI strip (100% REAL local DB stats)
   document.getElementById('kpiStrip').innerHTML = [
-    ['真实入库样本', ov.stats.total, '不含任何模拟占位数据'],
+    ['本地入库样本', ov.stats.total, '含本机与云端拉回样本'],
     ['已终审通过', c.APPROVED || 0, '可一键打包交付客户'],
     ['待人工处理', (c.AUTO_QA_PASS || 0) + (c.AUTO_QA_FAIL || 0), `待终审 ${c.AUTO_QA_PASS||0} · 未过 ${c.AUTO_QA_FAIL||0}`],
     ['自动 QA 良率', ov.stats.auto_qa_yield_pct + '%', '6 关量化 + VLM 视觉'],
     ['实测单条均耗', ov.stats.avg_render_sec + 's', '含 6 通道渲染与质检'],
   ].map(([l, v, h]) => `<div class="kpi"><div class="lbl">${l}</div><div class="val">${v}</div><div class="hint">${h}</div></div>`).join('');
 
-  // Launch/Stop buttons
-  document.getElementById('btnLaunch').disabled = hub.running;
-  document.getElementById('btnLaunch').innerHTML = ICONS.play + (hub.running ? 'Agent 协同执行中...' : '开始智能生产');
-  document.getElementById('btnStop').style.display = hub.running ? 'inline-flex' : 'none';
+  // Launch/Stop buttons (allow launching on another idle node even if current node is busy!)
+  const targetVal = document.getElementById('mTargetNode')?.value || 'local';
+  const targetNodeObj = (cl?.nodes || []).find(n => n.node_id === targetVal);
+  const targetBusy = targetNodeObj ? !!(targetNodeObj.agents?.running) : false;
+  document.getElementById('btnLaunch').disabled = targetBusy;
+  document.getElementById('btnLaunch').innerHTML = ICONS.play + (targetBusy ? '目标节点执行中...' : '下发智能生产');
+  document.getElementById('btnStop').style.display = viewHub.running ? 'inline-flex' : 'none';
+  document.getElementById('runTag').textContent = isRemoteView ? `实时同步自 ${activeNode.name}` : '持久化存储于本地 SQLite';
 
-  // 6-Agent Stepper Cards
+  // 6-Agent Stepper Cards (reflects currently selected node!)
   const stText = { IDLE:'待命', WORKING:'执行中', HEALING:'自愈重写', PASS:'已完成', ERROR:'异常' };
-  document.getElementById('agentStrip').innerHTML = hub.agents_meta.map(ag => {
-    const st = hub.agent_states[ag.id] || {status:'IDLE', detail: ag.role};
+  const agMeta = viewHub.agents_meta?.length ? viewHub.agents_meta : hub.agents_meta;
+  document.getElementById('agentStrip').innerHTML = agMeta.map(ag => {
+    const st = (viewHub.agent_states || {})[ag.id] || {status:'IDLE', detail: ag.role};
     return `<div class="agent-card ${st.status}">
       <div class="ag-head">
         <div class="ag-icon">${ICONS[AGENT_ICONS[ag.id]] || ''}</div>
@@ -895,23 +1094,24 @@ async function pollAll() {
     </div>`;
   }).join('');
 
-  // Persistent Agent Feed
-  const evKey = hub.events.length ? `${hub.events.length}_${hub.events[hub.events.length-1].id}` : 'empty';
+  // Persistent Agent Feed (reflects currently selected node!)
+  const evs = viewHub.events || [];
+  const evKey = `${selectedNodeId}_${evs.length}_${evs.length ? evs[evs.length-1].id : 'empty'}`;
   if (evKey !== lastEvKey) {
     lastEvKey = evKey;
-    const nameMap = Object.fromEntries(hub.agents_meta.map(a => [a.id, a.name]));
+    const nameMap = Object.fromEntries(agMeta.map(a => [a.id, a.name]));
     const box = document.getElementById('agentFeed');
-    box.innerHTML = hub.events.length ? hub.events.map(ev =>
+    box.innerHTML = evs.length ? evs.map(ev =>
       `<div class="event-row ${ev.kind}">
         <div class="event-head"><b>${esc(nameMap[ev.agent_id] || ev.agent_id)}</b><span>${ev.ts}${ev.job_id ? ' · '+ev.job_id : ''}</span></div>
         <div class="event-title">${esc(ev.title)}</div>
         <div class="event-body">${esc(ev.content)}</div>
       </div>`
-    ).join('') : '<div style="padding:24px;text-align:center;color:var(--text-3);">暂无执行记录。在上方输入自然语言指令即可启动 6 个 AI Agent 协同生产。</div>';
+    ).join('') : '<div style="padding:24px;text-align:center;color:var(--text-3);">暂无执行记录。在上方选择本地或 Colab GPU 节点即可启动 6 个 AI Agent 协同生产。</div>';
     box.scrollTop = box.scrollHeight;
   }
 
-  // Latest Job Cinema Preview
+  // Latest Job Cinema Preview (local SSD)
   if (hub.latest_job && (!latestJob || latestJob.job_id !== hub.latest_job.job_id || latestJob.updated_at !== hub.latest_job.updated_at)) {
     latestJob = hub.latest_job;
     renderProdStage(latestJob);
@@ -952,10 +1152,12 @@ function renderProdStage(job) {
 async function launchMission() {
   const brief = document.getElementById('missionBrief').value.trim();
   if (!brief) return toast('请先输入自然语言生产指令');
+  const target_node = document.getElementById('mTargetNode')?.value || 'local';
   const res = await (await fetch('/api/agents/launch', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({
       brief,
+      target_node,
       batch_name: document.getElementById('mBatch').value.trim() || 'WM_AI_STUDIO',
       count: parseInt(document.getElementById('mCount').value, 10),
       resolution: document.getElementById('mRes').value,
@@ -964,13 +1166,25 @@ async function launchMission() {
       preferred_hdri_id: document.getElementById('mHdri').value,
     }),
   })).json();
-  toast(res.ok ? '已下发指令，6 个 Agent 开始协同工作' : res.error);
+  if (res.ok && res.node_id) {
+    selectedNodeId = res.node_id;
+    lastEvKey = '';
+  }
+  toast(res.ok ? `已下发至 ${res.dispatched_node || '本地主机'}，6 个 Agent 开始协同工作` : res.error);
+  pollAll();
+}
+
+async function stopNode(nid) {
+  const r = await (await fetch('/api/cluster/stop', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({node_id: nid}),
+  })).json();
+  toast(r.message || r.error || '已发送中止指令');
   pollAll();
 }
 
 async function stopMission() {
-  const r = await (await fetch('/api/agents/stop', {method: 'POST'})).json();
-  toast(r.message || '已中止');
+  return stopNode(selectedNodeId);
 }
 
 /* View 2: Review Studio */

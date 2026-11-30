@@ -17,6 +17,17 @@ from .agent_orchestrator import (
     stop_mission,
 )
 from .asset_registry import register_assets
+from .cluster_manager import (
+    add_or_update_remote_node,
+    build_job_zip_bytes,
+    dispatch_to_remote,
+    get_cluster_snapshot,
+    init_cluster_db,
+    list_remote_nodes,
+    pull_job_from_remote,
+    remove_remote_node,
+    stop_remote,
+)
 from .config import ASSETS_DIR, EXPORTS_DIR, OUTPUTS_DIR, find_blender
 from .exporter import export_approved_batch
 from .llm_client import RUNTIME_AI_CONFIG, get_ai_status
@@ -384,9 +395,29 @@ class StudioHandler(BaseHTTPRequestHandler):
                         break
                     self.wfile.write(chunk)
 
+    def _check_worker_auth(self, qs: dict) -> bool:
+        expected = os.environ.get("AURA_WORKER_TOKEN", "").strip()
+        if not expected:
+            return True
+        host_hdr = (self.headers.get("Host") or "").lower()
+        is_tunnel = bool(
+            self.headers.get("CF-Connecting-IP")
+            or "trycloudflare.com" in host_hdr
+            or "ngrok" in host_hdr
+        )
+        if not is_tunnel:
+            return True
+        provided = (self.headers.get("X-Aura-Token") or (qs.get("token") or [""])[0]).strip()
+        if provided != expected:
+            self._send_json({"ok": False, "error": "Unauthorized worker token"}, code=401)
+            return False
+        return True
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(parsed.query)
+        if not self._check_worker_auth(qs):
+            return
 
         if parsed.path == "/":
             raw = STUDIO_HTML.encode("utf-8")
@@ -398,6 +429,30 @@ class StudioHandler(BaseHTTPRequestHandler):
 
         elif parsed.path == "/api/telemetry":
             self._send_json(get_real_telemetry())
+
+        elif parsed.path == "/api/cluster/status":
+            snap_ag = AGENT_HUB.snapshot()
+            snap_ag["ai_status"] = get_ai_status()
+            snap_ag["latest_job"] = get_latest_rendered_job()
+            batches, asset_cnt = get_batch_breakdown()
+            ov = {"stats": get_stats(), "batches": batches, "asset_count": asset_cnt}
+            self._send_json(get_cluster_snapshot(get_real_telemetry(), snap_ag, ov))
+
+        elif parsed.path == "/api/worker/job_bundle":
+            b = (qs.get("batch") or [""])[0]
+            jid = (qs.get("job_id") or [""])[0]
+            if any(".." in x or "/" in x for x in (b, jid)) or not jid:
+                self._send_json({"ok": False, "error": "Invalid job"}, code=400)
+                return
+            try:
+                raw_zip, _ = build_job_zip_bytes(b, jid)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(len(raw_zip)))
+                self.end_headers()
+                self.wfile.write(raw_zip)
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, code=404)
 
         elif parsed.path == "/api/agents/state":
             snap = AGENT_HUB.snapshot()
@@ -471,12 +526,42 @@ class StudioHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
+        qs = urllib.parse.parse_qs(parsed.query)
+        if not self._check_worker_auth(qs):
+            return
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
         payload = json.loads(body) if body else {}
 
         try:
             if parsed.path == "/api/agents/launch":
+                target_node = (payload.get("target_node") or "local").strip()
+                if target_node == "auto":
+                    # Auto-pick an online idle remote GPU worker if available, else local
+                    snap_ag = AGENT_HUB.snapshot()
+                    snap_ag["ai_status"] = get_ai_status()
+                    snap_ag["latest_job"] = get_latest_rendered_job()
+                    batches, asset_cnt = get_batch_breakdown()
+                    cl = get_cluster_snapshot(get_real_telemetry(), snap_ag, {"stats": get_stats(), "batches": batches, "asset_count": asset_cnt})
+                    picked = "local"
+                    for n in cl["nodes"]:
+                        if not n["is_local"] and n["online"] and not (n.get("agents") or {}).get("running"):
+                            picked = n["node_id"]
+                            break
+                    target_node = picked
+
+                if target_node != "local":
+                    res = dispatch_to_remote(target_node, payload)
+                    if res.get("ok"):
+                        AGENT_HUB.log(
+                            "director_agent",
+                            "info",
+                            f"已通过总控调度至远程节点 · {res.get('dispatched_node', target_node)}",
+                            f"指令：{payload.get('brief', '')[:120]}\n批次：{payload.get('batch_name')} | 画幅：{payload.get('resolution')} | 时长：{payload.get('duration_sec')}s | 引擎：{payload.get('engine')}",
+                        )
+                    self._send_json(res)
+                    return
+
                 req_eng = payload.get("engine") or os.environ.get("AURA_DEFAULT_ENGINE", "BLENDER_EEVEE")
                 if os.environ.get("AURA_DEFAULT_ENGINE") == "CYCLES" and not os.environ.get("DISPLAY"):
                     req_eng = "CYCLES"
@@ -489,6 +574,38 @@ class StudioHandler(BaseHTTPRequestHandler):
                     engine=req_eng,
                     preferred_hdri_id=payload.get("preferred_hdri_id", "AUTO"),
                 )
+                self._send_json(res)
+
+            elif parsed.path == "/api/cluster/add":
+                res = add_or_update_remote_node(
+                    pairing_code=payload.get("pairing_code", ""),
+                    url=payload.get("url", ""),
+                    token=payload.get("token", ""),
+                    name=payload.get("name", ""),
+                )
+                self._send_json(res)
+
+            elif parsed.path == "/api/cluster/remove":
+                self._send_json(remove_remote_node(payload["node_id"]))
+
+            elif parsed.path == "/api/cluster/stop":
+                nid = payload.get("node_id", "local")
+                self._send_json(stop_mission() if nid == "local" else stop_remote(nid))
+
+            elif parsed.path == "/api/cluster/pull_job":
+                res = pull_job_from_remote(
+                    node_id=payload["node_id"],
+                    batch_name=payload["batch_name"],
+                    job_id=payload["job_id"],
+                )
+                if res.get("ok"):
+                    AGENT_HUB.log(
+                        "annotator_agent",
+                        "info",
+                        f"已从云端拉取成片到本地 SSD · {res['job_id']}",
+                        f"共提取 {res['files_extracted']} 个文件（{res['size_mb']} MB）→ {res['local_dir']}",
+                        job_id=res["job_id"],
+                    )
                 self._send_json(res)
 
             elif parsed.path == "/api/agents/stop":
@@ -541,9 +658,30 @@ class StudioHandler(BaseHTTPRequestHandler):
         return
 
 
+class _ReuseThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
+_ACTIVE_HTTP_SERVER: Optional[ThreadingHTTPServer] = None
+
+
+def stop_review_server():
+    global _ACTIVE_HTTP_SERVER
+    if _ACTIVE_HTTP_SERVER is not None:
+        try:
+            _ACTIVE_HTTP_SERVER.shutdown()
+            _ACTIVE_HTTP_SERVER.server_close()
+        except Exception:
+            pass
+        _ACTIVE_HTTP_SERVER = None
+
+
 def start_review_server(host: str = "127.0.0.1", port: int = 8765):
+    global _ACTIVE_HTTP_SERVER
     from .asset_registry import init_default_registry
+    stop_review_server()
     init_db()
+    init_cluster_db()
     os.makedirs(ASSETS_DIR, exist_ok=True)
     # Auto-register starter & bundled CC0 3D models / HDRIs on first boot on any machine
     conn = get_conn()
@@ -552,6 +690,7 @@ def start_review_server(host: str = "127.0.0.1", port: int = 8765):
     if cnt == 0:
         init_default_registry()
     scan_directory_assets(ASSETS_DIR, "CC0")
-    srv = ThreadingHTTPServer((host, port), StudioHandler)
+    srv = _ReuseThreadingHTTPServer((host, port), StudioHandler)
+    _ACTIVE_HTTP_SERVER = srv
     print(f"[AURA Studio] Apple-Pro Production OS running at http://{host}:{port}", flush=True)
     srv.serve_forever()
