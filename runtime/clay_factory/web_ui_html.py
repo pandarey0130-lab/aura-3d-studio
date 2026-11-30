@@ -177,7 +177,7 @@ STUDIO_HTML = r"""<!doctype html>
   .card-title .left { display: flex; align-items: center; gap: 8px; }
 
   /* KPI Strip */
-  .kpi-strip { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 20px; }
+  .kpi-strip { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 18px; }
   .kpi {
     background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
     padding: 15px 18px; box-shadow: var(--shadow-sm);
@@ -185,6 +185,42 @@ STUDIO_HTML = r"""<!doctype html>
   .kpi .lbl { font-size: 12px; color: var(--text-3); font-weight: 500; }
   .kpi .val { font-size: 26px; font-weight: 600; letter-spacing: -0.03em; margin-top: 4px; font-variant-numeric: tabular-nums; }
   .kpi .hint { font-size: 11.5px; color: var(--text-3); margin-top: 3px; }
+
+  /* Live Compute & Device Telemetry Strip (macOS Activity Monitor style) */
+  .device-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+    padding: 15px 18px; margin-bottom: 18px; box-shadow: var(--shadow-sm);
+  }
+  .device-head {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    margin-bottom: 12px; flex-wrap: wrap;
+  }
+  .device-head-left { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 600; }
+  .device-env-badge {
+    font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent);
+  }
+  .device-worker-badge {
+    font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px;
+    background: var(--surface-subtle); color: var(--text-2); display: inline-flex; align-items: center; gap: 5px;
+  }
+  .device-worker-badge.busy { background: var(--green-soft); color: var(--green); }
+  .device-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .dev-tile {
+    background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 12px;
+    padding: 11px 13px;
+  }
+  .dev-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; margin-bottom: 4px; }
+  .dev-lbl { font-size: 11px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.03em; }
+  .dev-pct { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); }
+  .dev-main { font-size: 13.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dev-bar { height: 5px; border-radius: 999px; background: var(--border); overflow: hidden; margin: 7px 0 6px; }
+  .dev-bar > i { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width .35s ease; }
+  .dev-bar > i.ok { background: var(--green); }
+  .dev-bar > i.warn { background: var(--amber); }
+  .dev-bar > i.hot { background: var(--red); }
+  .dev-sub { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; display: flex; justify-content: space-between; gap: 6px; }
+  @media (max-width: 1180px) { .device-grid { grid-template-columns: repeat(2, 1fr); } }
 
   /* Director Composer (Apple Intelligence style clean bar) */
   .composer { margin-bottom: 20px; }
@@ -423,9 +459,10 @@ STUDIO_HTML = r"""<!doctype html>
         <span><span class="dot" id="aiDot"></span><b id="aiModelShort">Gemini 3</b></span>
         <span id="aiStatusTxt" style="color:var(--green);font-weight:600;">在线</span>
       </div>
-      <div class="sys-row"><span style="color:var(--text-3);">主机算力</span><span id="hwChip">-</span></div>
+      <div class="sys-row"><span style="color:var(--text-3);">计算节点</span><span id="hwChip">-</span></div>
+      <div class="sys-row"><span style="color:var(--text-3);">显存 / 内存</span><span id="hwMem">-</span></div>
+      <div class="sys-row"><span style="color:var(--text-3);">GPU / 进程</span><span id="hwGpuState">-</span></div>
       <div class="sys-row"><span style="color:var(--text-3);">存储可用</span><span id="hwDisk">-</span></div>
-      <div class="sys-row"><span style="color:var(--text-3);">CPU 负载</span><span id="hwLoad">-</span></div>
     </div>
     <div class="side-actions">
       <button class="icon-btn" onclick="openSettings()"><span data-ic="sliders"></span>模型设置</button>
@@ -445,13 +482,16 @@ STUDIO_HTML = r"""<!doctype html>
       <button class="btn" onclick="pollAll()"><span data-ic="refresh"></span>同步状态</button>
     </div>
 
+    <!-- Real-Time Device & GPU Compute Telemetry (Auto-polled every 2s) -->
+    <div class="device-card" id="deviceCard"></div>
+
     <div class="kpi-strip" id="kpiStrip"></div>
 
     <!-- Natural Language Director Composer -->
     <div class="card composer">
       <div class="card-title">
         <span class="left"><span data-ic="sparkles"></span>自然语言导演指令</span>
-        <span style="font-size:12px;color:var(--text-3);font-weight:400;">直接描述场景、物理动作与运镜，Agent 将自主编写 Blender 5.2 代码并执行</span>
+        <span style="font-size:12px;color:var(--text-3);font-weight:400;">直接描述场景、物理动作与运镜，Agent 将自主编写 Blender Python 3D 场景代码并执行</span>
       </div>
       <div class="composer-box">
         <input id="missionBrief" type="text"
@@ -740,13 +780,84 @@ async function pollAll() {
 
   // Sidebar live telemetry & AI status
   const ai = hub.ai_status;
+  const gpu = hw.gpu || null;
   document.getElementById('aiDot').className = 'dot ' + (!ai.connected ? 'off' : (hub.running ? 'busy' : ''));
   document.getElementById('aiModelShort').textContent = ai.model.replace('-preview', '');
   document.getElementById('aiStatusTxt').textContent = !ai.connected ? '未配置' : (hub.running ? '执行中' : '在线');
   document.getElementById('aiStatusTxt').style.color = !ai.connected ? 'var(--red)' : (hub.running ? 'var(--accent)' : 'var(--green)');
-  document.getElementById('hwChip').textContent = `${hw.chip} · ${hw.ram_gb}GB`;
-  document.getElementById('hwDisk').textContent = `${hw.disk_free_gb} GB`;
-  document.getElementById('hwLoad').textContent = hw.load_1m;
+  document.getElementById('hwChip').textContent = gpu ? gpu.name : hw.chip;
+  document.getElementById('hwMem').textContent = gpu && gpu.vram_total_mb
+    ? `${gpu.vram_used_gb}/${gpu.vram_total_gb}G · ${hw.ram_used_gb}/${hw.ram_total_gb}G`
+    : `${hw.ram_used_gb}/${hw.ram_total_gb} GB`;
+  document.getElementById('hwGpuState').textContent = hw.blender_active
+    ? `渲染中 (${hw.blender_workers[0].elapsed})`
+    : (gpu && gpu.util_pct !== null ? `GPU ${gpu.util_pct}% · ${gpu.temp_c}°C` : `负载 ${hw.load_1m}`);
+  document.getElementById('hwDisk').textContent = `${hw.disk_free_gb} / ${hw.disk_total_gb} GB`;
+
+  // Auto-select Cycles GPU engine once when running on Colab / Linux NVIDIA GPU
+  if (!window._auraEngineSynced && hw.default_engine) {
+    window._auraEngineSynced = true;
+    const engSel = document.getElementById('mEngine');
+    if (engSel && hw.default_engine === 'CYCLES') engSel.value = 'CYCLES';
+  }
+
+  // Live Device & GPU Compute Telemetry Card (100% Real Hardware State)
+  const barCls = p => (p >= 85 ? 'hot' : (p >= 65 ? 'warn' : 'ok'));
+  const gpuPct = gpu ? (gpu.util_pct !== null ? gpu.util_pct : gpu.vram_pct) : 0;
+  const gpuTitle = gpu ? gpu.name : '未检测到独立 GPU';
+  const gpuSubL = gpu && gpu.vram_total_mb
+    ? `显存 ${gpu.vram_used_mb} / ${gpu.vram_total_mb} MiB (${gpu.vram_pct}%)`
+    : (gpu ? `统一内存 ${gpu.vram_used_gb} / ${gpu.vram_total_gb} GB` : 'CPU 模式');
+  const gpuSubR = gpu && gpu.temp_c !== null
+    ? `${gpu.temp_c}°C · ${gpu.power_w}/${gpu.power_limit_w}W`
+    : (gpu ? gpu.backend : '-');
+
+  const w0 = (hw.blender_workers && hw.blender_workers.length) ? hw.blender_workers[0] : null;
+  const workerBadgeCls = hw.blender_active ? 'device-worker-badge busy' : 'device-worker-badge';
+  const workerBadgeTxt = w0
+    ? `Blender 正在渲染 · PID ${w0.pid} · CPU ${w0.cpu_pct}% · ${w0.elapsed}`
+    : (hub.running ? 'Agent 编排 / VLM 质检运行中' : 'Blender 渲染进程待命');
+  const workerPct = w0 ? Math.min(100, Math.round(w0.cpu_pct / Math.max(1, hw.cpu_cores) * 100)) : (hub.running ? 35 : 0);
+
+  document.getElementById('deviceCard').innerHTML = `
+    <div class="device-head">
+      <div class="device-head-left">
+        <span data-ic="cube">${ICONS.cube}</span>
+        <span>设备实时工作状态</span>
+        <span class="device-env-badge">${esc(hw.env_label || hw.os_name)}</span>
+        <span class="${workerBadgeCls}"><span class="dot ${hw.blender_active || hub.running ? 'busy' : ''}" style="margin:0;"></span>${esc(workerBadgeTxt)}</span>
+      </div>
+      <div style="font-size:11.5px;color:var(--text-3);font-variant-numeric:tabular-nums;">
+        节点 ${esc(hw.hostname || '-')} · ${esc(hw.blender_version || 'Blender')} · 实时心跳 ${esc(hw.server_time || '-')}（2s 同步）
+      </div>
+    </div>
+    <div class="device-grid">
+      <div class="dev-tile">
+        <div class="dev-top"><span class="dev-lbl">GPU 算力与显存</span><span class="dev-pct">${gpu && gpu.util_pct !== null ? gpu.util_pct + '%' : (gpu ? gpu.vram_pct + '%' : 'CPU')}</span></div>
+        <div class="dev-main" title="${esc(gpuTitle)}">${esc(gpuTitle)}</div>
+        <div class="dev-bar"><i class="${barCls(gpu && gpu.vram_pct ? gpu.vram_pct : gpuPct)}" style="width:${Math.max(2, gpu && gpu.vram_pct ? gpu.vram_pct : gpuPct)}%"></i></div>
+        <div class="dev-sub"><span>${esc(gpuSubL)}</span><span>${esc(gpuSubR)}</span></div>
+      </div>
+      <div class="dev-tile">
+        <div class="dev-top"><span class="dev-lbl">CPU 与系统内存</span><span class="dev-pct">${hw.ram_pct ?? 0}%</span></div>
+        <div class="dev-main" title="${esc(hw.cpu_model || hw.chip)}">${esc((hw.cpu_model || hw.chip) + ' · ' + (hw.cpu_cores || '-') + ' 核')}</div>
+        <div class="dev-bar"><i class="${barCls(hw.ram_pct || 0)}" style="width:${Math.max(2, hw.ram_pct || 0)}%"></i></div>
+        <div class="dev-sub"><span>内存 ${hw.ram_used_gb} / ${hw.ram_total_gb} GB</span><span>负载 ${hw.load_1m} / ${hw.load_5m || '-'}</span></div>
+      </div>
+      <div class="dev-tile">
+        <div class="dev-top"><span class="dev-lbl">渲染引擎与进程</span><span class="dev-pct">${hw.blender_active ? 'ACTIVE' : 'READY'}</span></div>
+        <div class="dev-main">${esc(hw.blender_version || 'Blender')} · ${esc(hw.default_engine || 'CYCLES')}</div>
+        <div class="dev-bar"><i class="${hw.blender_active ? 'ok' : ''}" style="width:${hw.blender_active ? Math.max(20, workerPct) : (hub.running ? 35 : 4)}%"></i></div>
+        <div class="dev-sub"><span>${esc(gpu ? gpu.backend : 'CPU Backend')}</span><span>${w0 ? 'MEM ' + w0.mem_pct + '% · ' + w0.elapsed : '队列待命'}</span></div>
+      </div>
+      <div class="dev-tile">
+        <div class="dev-top"><span class="dev-lbl">工作区存储空间</span><span class="dev-pct">${hw.disk_pct ?? 0}%</span></div>
+        <div class="dev-main">可用 ${hw.disk_free_gb} GB / 共 ${hw.disk_total_gb} GB</div>
+        <div class="dev-bar"><i class="${barCls(hw.disk_pct || 0)}" style="width:${Math.max(2, hw.disk_pct || 0)}%"></i></div>
+        <div class="dev-sub"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(hw.output_dir || '')}">${esc(hw.output_dir || '-')}</span></div>
+      </div>
+    </div>
+  `;
 
   // Nav pills
   const c = ov.stats.counts || {};

@@ -17,7 +17,7 @@ from .agent_orchestrator import (
     stop_mission,
 )
 from .asset_registry import register_assets
-from .config import ASSETS_DIR, EXPORTS_DIR, OUTPUTS_DIR
+from .config import ASSETS_DIR, EXPORTS_DIR, OUTPUTS_DIR, find_blender
 from .exporter import export_approved_batch
 from .llm_client import RUNTIME_AI_CONFIG, get_ai_status
 from .polyhaven_fetcher import fetch_polyhaven_starter_pack
@@ -50,22 +50,216 @@ def _attach_videos(job: dict) -> dict:
     return job
 
 
-def get_real_telemetry() -> dict:
-    chip = "Apple Silicon"
-    ram_gb = 16
+_CACHED_BLENDER_VER: Optional[str] = None
+
+
+def _get_blender_version() -> str:
+    global _CACHED_BLENDER_VER
+    if _CACHED_BLENDER_VER is not None:
+        return _CACHED_BLENDER_VER
     try:
-        chip = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
-        ram_gb = round(int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True).strip()) / (1024 ** 3))
+        out = subprocess.check_output([find_blender(), "--version"], text=True, timeout=4, stderr=subprocess.DEVNULL)
+        first = (out.strip().splitlines() or ["Blender"])[0].strip()
+        _CACHED_BLENDER_VER = first
+    except Exception:
+        _CACHED_BLENDER_VER = "Blender (未就绪)"
+    return _CACHED_BLENDER_VER
+
+
+def _get_nvidia_gpu() -> Optional[dict]:
+    if not shutil.which("nvidia-smi"):
+        return None
+    try:
+        out = subprocess.check_output(
+            [
+                "nvidia-smi",
+                "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,driver_version",
+                "--format=csv,noheader,nounits",
+            ],
+            text=True,
+            timeout=3,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        if not out:
+            return None
+        parts = [p.strip() for p in out.splitlines()[0].split(",")]
+        if len(parts) < 7:
+            return None
+
+        def _f(v: str) -> float:
+            try:
+                return float(v)
+            except Exception:
+                return 0.0
+
+        vram_used = _f(parts[2])
+        vram_total = _f(parts[3])
+        return {
+            "name": parts[0],
+            "util_pct": round(_f(parts[1]), 1),
+            "vram_used_mb": round(vram_used),
+            "vram_total_mb": round(vram_total),
+            "vram_used_gb": round(vram_used / 1024.0, 2),
+            "vram_total_gb": round(vram_total / 1024.0, 1),
+            "vram_pct": round((vram_used / vram_total * 100.0) if vram_total > 0 else 0.0, 1),
+            "temp_c": round(_f(parts[4])),
+            "power_w": round(_f(parts[5]), 1),
+            "power_limit_w": round(_f(parts[6]), 1),
+            "driver": parts[7] if len(parts) > 7 else "",
+            "backend": "Cycles OptiX / CUDA",
+        }
+    except Exception:
+        return None
+
+
+def _get_active_blender_workers() -> list:
+    workers = []
+    try:
+        out = subprocess.check_output(
+            ["ps", "-eo", "pid,pcpu,pmem,etime,comm"],
+            text=True,
+            timeout=2,
+            stderr=subprocess.DEVNULL,
+        )
+        for line in out.splitlines()[1:]:
+            cols = line.strip().split(None, 4)
+            if len(cols) >= 5 and "blender" in cols[4].lower():
+                workers.append({
+                    "pid": int(cols[0]),
+                    "cpu_pct": float(cols[1]),
+                    "mem_pct": float(cols[2]),
+                    "elapsed": cols[3],
+                    "comm": cols[4],
+                })
     except Exception:
         pass
+    return workers
+
+
+def get_real_telemetry() -> dict:
+    import platform
+    import socket
+
+    sys_name = platform.system()
+    is_colab = bool(os.environ.get("COLAB_RELEASE_TAG") or os.environ.get("COLAB_GPU") or os.path.isdir("/content/sample_data"))
+    cpu_cores = os.cpu_count() or 1
+    chip = platform.processor() or platform.machine()
+    ram_total_gb = 0.0
+    ram_used_gb = 0.0
+
+    if sys_name == "Darwin":
+        try:
+            chip = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True, timeout=2).strip()
+            total_bytes = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True, timeout=2).strip())
+            ram_total_gb = round(total_bytes / (1024 ** 3), 1)
+            vm = subprocess.check_output(["vm_stat"], text=True, timeout=2)
+            page_size = 16384
+            for ln in vm.splitlines():
+                if "page size of" in ln:
+                    page_size = int(ln.split("page size of")[1].split("bytes")[0].strip())
+                    break
+            pages = {}
+            for ln in vm.splitlines():
+                if ":" in ln:
+                    k, v = ln.split(":", 1)
+                    v = v.strip().rstrip(".")
+                    if v.isdigit():
+                        pages[k.strip()] = int(v)
+            used_pages = (
+                pages.get("Pages active", 0)
+                + pages.get("Pages wired down", 0)
+                + pages.get("Pages occupied by compressor", 0)
+            )
+            ram_used_gb = round((used_pages * page_size) / (1024 ** 3), 1)
+        except Exception:
+            pass
+    else:
+        try:
+            if os.path.isfile("/proc/cpuinfo"):
+                with open("/proc/cpuinfo", "r", encoding="utf-8", errors="ignore") as f:
+                    for ln in f:
+                        if ln.lower().startswith("model name"):
+                            chip = ln.split(":", 1)[1].strip()
+                            break
+            if os.path.isfile("/proc/meminfo"):
+                mem = {}
+                with open("/proc/meminfo", "r", encoding="utf-8", errors="ignore") as f:
+                    for ln in f:
+                        if ":" in ln:
+                            k, v = ln.split(":", 1)
+                            tok = v.strip().split()
+                            if tok and tok[0].isdigit():
+                                mem[k.strip()] = int(tok[0])  # kB
+                tot_kb = mem.get("MemTotal", 0)
+                avail_kb = mem.get("MemAvailable", mem.get("MemFree", 0))
+                if tot_kb > 0:
+                    ram_total_gb = round(tot_kb / (1024 ** 2), 1)
+                    ram_used_gb = round((tot_kb - avail_kb) / (1024 ** 2), 1)
+        except Exception:
+            pass
+
+    gpu = _get_nvidia_gpu()
+    if gpu is None and sys_name == "Darwin":
+        gpu = {
+            "name": f"{chip} GPU",
+            "util_pct": None,
+            "vram_used_mb": None,
+            "vram_total_mb": None,
+            "vram_used_gb": ram_used_gb,
+            "vram_total_gb": ram_total_gb,
+            "vram_pct": round((ram_used_gb / ram_total_gb * 100.0) if ram_total_gb > 0 else 0.0, 1),
+            "temp_c": None,
+            "power_w": None,
+            "power_limit_w": None,
+            "driver": "Apple Unified Memory",
+            "backend": "Apple Metal / EEVEE",
+        }
+
     usage = shutil.disk_usage(OUTPUTS_DIR if os.path.exists(OUTPUTS_DIR) else "/")
-    load_1m = f"{os.getloadavg()[0]:.2f}" if hasattr(os, "getloadavg") else "-"
+    disk_total_gb = round(usage.total / (1024 ** 3), 1)
+    disk_free_gb = round(usage.free / (1024 ** 3), 1)
+    disk_used_gb = round(usage.used / (1024 ** 3), 1)
+    disk_pct = round((usage.used / usage.total * 100.0) if usage.total > 0 else 0.0, 1)
+    ram_pct = round((ram_used_gb / ram_total_gb * 100.0) if ram_total_gb > 0 else 0.0, 1)
+
+    if hasattr(os, "getloadavg"):
+        l1, l5, l15 = os.getloadavg()
+        load_1m = f"{l1:.2f}"
+        load_5m = f"{l5:.2f}"
+        cpu_util_est = min(100.0, round((l1 / max(1, cpu_cores)) * 100.0, 1))
+    else:
+        load_1m, load_5m, cpu_util_est = "-", "-", 0.0
+
+    workers = _get_active_blender_workers()
+    default_engine = os.environ.get("AURA_DEFAULT_ENGINE") or ("CYCLES" if (gpu and sys_name != "Darwin") else "BLENDER_EEVEE")
+    env_label = "Google Colab NVIDIA GPU" if (is_colab and gpu) else ("Google Colab Linux" if is_colab else ("macOS 本地工作站" if sys_name == "Darwin" else "Linux 渲染节点"))
+
     return {
-        "chip": chip,
-        "ram_gb": ram_gb,
-        "disk_free_gb": round(usage.free / (1024 ** 3), 1),
-        "disk_total_gb": round(usage.total / (1024 ** 3), 1),
+        "env_label": env_label,
+        "is_colab": is_colab,
+        "hostname": socket.gethostname(),
+        "os_name": f"{sys_name} {platform.machine()}",
+        "chip": gpu["name"] if (gpu and sys_name != "Darwin") else chip,
+        "cpu_model": chip,
+        "cpu_cores": cpu_cores,
+        "cpu_util_est": cpu_util_est,
+        "ram_gb": round(ram_total_gb),
+        "ram_total_gb": ram_total_gb,
+        "ram_used_gb": ram_used_gb,
+        "ram_pct": ram_pct,
+        "gpu": gpu,
+        "disk_free_gb": disk_free_gb,
+        "disk_used_gb": disk_used_gb,
+        "disk_total_gb": disk_total_gb,
+        "disk_pct": disk_pct,
+        "output_dir": OUTPUTS_DIR,
         "load_1m": load_1m,
+        "load_5m": load_5m,
+        "blender_version": _get_blender_version(),
+        "default_engine": default_engine,
+        "blender_active": len(workers) > 0,
+        "blender_workers": workers,
+        "server_time": time.strftime("%H:%M:%S"),
     }
 
 
