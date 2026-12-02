@@ -599,9 +599,13 @@ STUDIO_HTML = r"""<!doctype html>
         <p>查看全部已产出真实样本的多通道视频与 6 关量化指标；快捷键 A 通过、R 驳回，或直接输入意见让 AI 重改。</p>
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
-        <select id="revFilter" class="inp" style="width:168px;" onchange="loadReview()">
-          <option value="ALL">全部样本（含待执行）</option>
-          <option value="AUTO_QA_PASS">待人工终审</option>
+        <span id="revCounter" class="device-env-badge">0 / 0</span>
+        <button class="btn btn-sm" onclick="stepRev(-1)">上一条 [←]</button>
+        <button class="btn btn-sm" onclick="stepRev(1)">下一条 [→]</button>
+        <select id="revFilter" class="inp" style="width:190px;" onchange="loadReview()">
+          <option value="NEEDS_REVIEW" selected>待审队列（与角标一致）</option>
+          <option value="ALL">全部样本（待审优先）</option>
+          <option value="AUTO_QA_PASS">仅待人工终审</option>
           <option value="APPROVED">已通过交付</option>
           <option value="AUTO_QA_FAIL">机检未通过</option>
           <option value="PENDING">待执行 (PENDING)</option>
@@ -1273,30 +1277,67 @@ async function stopMission() {
 }
 
 /* View 2: Review Studio */
-async function loadReview() {
+let revIdx = 0;
+async function loadReview(preferUnreviewed = false) {
   const st = document.getElementById('revFilter').value;
   revJobs = await (await fetch(`/api/jobs?status=${encodeURIComponent(st)}`)).json();
   const list = document.getElementById('revList');
+  const ctr = document.getElementById('revCounter');
   if (!revJobs.length) {
-    list.innerHTML = '<div style="padding:18px;text-align:center;color:var(--text-3);">该筛选条件下暂无样本</div>';
+    if (ctr) ctr.textContent = '0 / 0';
+    list.innerHTML = '<div style="padding:18px;text-align:center;color:var(--text-3);">当前筛选下暂无待审样本！可切换右上角筛选查看「已通过交付」或「全部样本」。</div>';
+    document.getElementById('revHeader').textContent = '当前筛选队列已全部审完';
+    document.getElementById('revSub').textContent = '可切到「批次与交付」一键导出已通过样本，或切回「全部样本」复查历史记录。';
+    document.getElementById('revGates').innerHTML = '';
+    document.getElementById('revCritic').innerHTML = '';
+    document.getElementById('revChannels').innerHTML = '';
+    const v = document.getElementById('revVideo');
+    if (v) { v.removeAttribute('src'); v.load(); }
     revCur = null; return;
   }
+  const stStyle = {
+    AUTO_QA_PASS: 'background:var(--accent-soft);color:var(--accent);',
+    AUTO_QA_FAIL: 'background:var(--amber-soft);color:var(--amber);',
+    APPROVED: 'background:var(--green-soft);color:var(--green);',
+    REJECTED_HUMAN: 'background:var(--red-soft);color:var(--red);',
+  };
   list.innerHTML = revJobs.map((j, i) => {
     const vs = j.qa_report?.vlm_critic?.visual_score;
     return `<div class="list-row ${revCur&&revCur.job_id===j.job_id?'active':''}" onclick="selectRev(${i})">
       <div><b>${esc(j.job_id)}</b> <span style="color:var(--text-3);">· ${esc(j.recipe.title_cn || j.archetype)}</span></div>
       <div style="display:flex;gap:8px;align-items:center;">
         ${vs!==undefined ? `<span style="font-weight:600;color:${vs>=70?'var(--green)':'var(--amber)'};">${vs}分</span>` : ''}
-        <span class="status-pill">${j.status}</span>
+        <span class="status-pill" style="${stStyle[j.status] || ''}">${j.status}</span>
       </div>
     </div>`;
   }).join('');
-  selectRev(0);
+
+  let nextIdx = 0;
+  if (preferUnreviewed) {
+    const unrev = revJobs.findIndex(j => j.status === 'AUTO_QA_PASS' || j.status === 'AUTO_QA_FAIL');
+    nextIdx = unrev >= 0 ? unrev : 0;
+  } else if (revCur) {
+    const keep = revJobs.findIndex(j => j.job_id === revCur.job_id);
+    if (keep >= 0) nextIdx = keep;
+  }
+  selectRev(nextIdx);
+}
+
+function stepRev(delta) {
+  if (!revJobs.length) return;
+  const next = (revIdx + delta + revJobs.length) % revJobs.length;
+  selectRev(next);
 }
 
 function selectRev(i) {
+  if (!revJobs[i]) return;
+  revIdx = i;
   revCur = revJobs[i];
+  const ctr = document.getElementById('revCounter');
+  if (ctr) ctr.textContent = `第 ${i + 1} / ${revJobs.length} 条`;
   document.querySelectorAll('#revList .list-row').forEach((el, idx) => el.classList.toggle('active', idx === i));
+  const activeRow = document.querySelectorAll('#revList .list-row')[i];
+  if (activeRow) activeRow.scrollIntoView({block: 'nearest'});
   const r = revCur.recipe, g = revCur.qa_report?.gates || {};
   document.getElementById('revHeader').textContent = `${revCur.job_id} · ${r.title_cn || r.subject_cn}`;
   document.getElementById('revSub').textContent = `${r.width}×${r.height} @ ${r.fps}fps (${r.frames} 帧) ｜ 运镜 ${r.camera_mode} ｜ 耗时 ${revCur.render_sec}s`;
@@ -1358,10 +1399,13 @@ function playRev() {
 
 async function decide(decision) {
   if (!revCur) return;
+  const curId = revCur.job_id;
   const reason = decision === 'REJECTED_HUMAN' ? document.getElementById('rejReason').value : '';
-  await fetch('/api/review', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({job_id:revCur.job_id, decision, reject_reason:reason})});
-  toast(decision === 'APPROVED' ? `已通过 ${revCur.job_id}` : `已驳回 ${revCur.job_id}`);
-  loadReview(); pollAll();
+  await fetch('/api/review', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({job_id:curId, decision, reject_reason:reason})});
+  toast(decision === 'APPROVED' ? `已通过 ${curId}，自动切至下一条待审` : `已驳回 ${curId}，自动切至下一条待审`);
+  revCur = null;
+  await loadReview(true);
+  pollAll();
 }
 
 async function submitRevision() {
@@ -1670,6 +1714,8 @@ document.addEventListener('keydown', e => {
   if (['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)) return;
   if (e.key === 'a' || e.key === 'A') decide('APPROVED');
   if (e.key === 'r' || e.key === 'R') decide('REJECTED_HUMAN');
+  if (e.key === 'ArrowLeft') stepRev(-1);
+  if (e.key === 'ArrowRight') stepRev(1);
 });
 
 mountIcons();

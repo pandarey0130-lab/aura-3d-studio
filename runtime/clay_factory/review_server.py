@@ -473,9 +473,14 @@ class StudioHandler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/jobs":
             st = (qs.get("status") or ["ALL"])[0]
             b = (qs.get("batch") or [""])[0] or None
-            if st == "ALL":
+            if st == "NEEDS_REVIEW":
                 rows = list_jobs(status=None, batch_name=b, limit=200)
-                rows.sort(key=lambda j: (1 if j["status"] == "PENDING" else 0, -(j.get("updated_at") or 0)))
+                rows = [j for j in rows if j["status"] in ("AUTO_QA_PASS", "AUTO_QA_FAIL")]
+                rows.sort(key=lambda j: (0 if j["status"] == "AUTO_QA_PASS" else 1, -(j.get("updated_at") or 0)))
+            elif st == "ALL":
+                rows = list_jobs(status=None, batch_name=b, limit=200)
+                rank = {"AUTO_QA_PASS": 0, "AUTO_QA_FAIL": 1, "APPROVED": 2, "REJECTED_HUMAN": 3, "PENDING": 4, "FAILED": 5}
+                rows.sort(key=lambda j: (rank.get(j["status"], 9), -(j.get("updated_at") or 0)))
             else:
                 rows = list_jobs(status=st, batch_name=b, limit=200)
             self._send_json([_attach_videos(j) for j in rows])
