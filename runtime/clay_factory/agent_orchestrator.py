@@ -249,6 +249,14 @@ def _execute_shot_pipeline(
 ) -> bool:
     """Shared Agents 3 -> 4 -> 5 -> 6 self-healing execution & bilingual annotation engine."""
     os.makedirs(out_dir, exist_ok=True)
+    # Immediately reflect RUNNING state in SQLite so Batch / Review tabs stay 100% accurate
+    try:
+        conn = get_conn()
+        with conn:
+            conn.execute("UPDATE jobs SET status='RUNNING', updated_at=? WHERE job_id=?", (time.time(), job_id))
+        conn.close()
+    except Exception:
+        pass
     recipe_path = os.path.join(out_dir, "recipe.json")
     disk_assets = _get_real_disk_assets()
     selected_hdri = _pick_auto_hdri(shot, disk_assets["hdris"], recipe.get("preferred_hdri_id", ""))

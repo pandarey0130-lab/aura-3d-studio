@@ -647,6 +647,7 @@ STUDIO_HTML = r"""<!doctype html>
           <button class="btn btn-primary btn-sm" id="btnAutoHeal" onclick="runOrHealJob()"><span data-ic="sparkles"></span>AI 自动运行 / 修复</button>
           <button class="btn btn-sm" onclick="openJobFile(revCur,'ai_scene_code.py')"><span data-ic="code"></span>查看 3D 源码</button>
           <button class="btn btn-sm" onclick="openJobFile(revCur,'description.json')"><span data-ic="tag"></span>查看双语标注</button>
+          <button class="btn btn-sm btn-danger" onclick="deleteCurrentReviewJob()"><span data-ic="trash"></span>删除此样本</button>
         </div>
 
         <div class="list-box" id="revList"></div>
@@ -742,10 +743,18 @@ STUDIO_HTML = r"""<!doctype html>
     <div class="card">
       <div class="card-title">
         <span class="left"><span data-ic="shield"></span>已入库合规资产台账</span>
-        <span id="assetTotalBadge" class="device-env-badge">0 项</span>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <input id="assetSearchInp" class="inp" style="width:200px;padding:5px 10px;font-size:12px;" placeholder="筛选已入库资产 ID / 名称..." oninput="renderAssetsTable()" />
+          <select id="assetCatFilter" class="inp" style="width:130px;padding:5px 8px;font-size:12px;" onchange="renderAssetsTable()">
+            <option value="ALL">全部分类</option>
+            <option value="3d_model">3D 模型</option>
+            <option value="hdri_sky">HDRI 天空球</option>
+          </select>
+          <span id="assetTotalBadge" class="device-env-badge">0 项</span>
+        </div>
       </div>
       <table>
-        <thead><tr><th>资产 ID</th><th>名称</th><th>分类</th><th>文件路径 / 状态</th><th>授权标签</th></tr></thead>
+        <thead><tr><th>资产 ID</th><th>名称</th><th>分类</th><th>文件路径 / 健康状态</th><th>授权 / 操作</th></tr></thead>
         <tbody id="assetTbody"></tbody>
       </table>
     </div>
@@ -867,12 +876,16 @@ function toggleTheme() {
   document.getElementById('themeBtn').innerHTML = (isDark ? ICONS.sun + '浅色' : ICONS.moon + '深色');
 }
 
-function switchView(id, btn) {
+function switchView(id, btn, keepBatchFilter = false) {
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
   document.getElementById('view-' + id).classList.add('active');
   if (btn) btn.classList.add('active');
-  if (id === 'review') loadReview();
+  const pv = document.getElementById('prodVideo');
+  const rv = document.getElementById('revVideo');
+  if (pv) { if (id === 'prod' && pv.src) pv.play().catch(()=>{}); else pv.pause(); }
+  if (rv) { if (id === 'review' && rv.src) rv.play().catch(()=>{}); else rv.pause(); }
+  if (id === 'review') { if (!keepBatchFilter) revBatchFilter = ''; loadReview(); }
   if (id === 'assets') loadAssets();
   if (id === 'batches') loadBatchesAndExports();
 }
@@ -1158,12 +1171,20 @@ async function pollAll() {
     ['实测单条均耗', ov.stats.avg_render_sec + 's', '含 6 通道渲染与质检'],
   ].map(([l, v, h]) => `<div class="kpi"><div class="lbl">${l}</div><div class="val">${v}</div><div class="hint">${h}</div></div>`).join('');
 
-  // Launch/Stop buttons (allow launching on another idle node even if current node is busy!)
+  // Auto-populate real server ASSETS_DIR into disk scanner once
+  if (!window._scanDirInit && ov.assets_dir) {
+    window._scanDirInit = true;
+    const sd = document.getElementById('scanDir');
+    if (sd && (sd.value === './assets' || !sd.value)) sd.value = ov.assets_dir;
+  }
+
+  // Launch/Stop buttons (explicit target node label; allow parallel dispatch across idle nodes!)
   const targetVal = document.getElementById('mTargetNode')?.value || 'local';
   const targetNodeObj = (cl?.nodes || []).find(n => n.node_id === targetVal);
   const targetBusy = targetNodeObj ? !!(targetNodeObj.agents?.running) : false;
+  const targetLbl = targetVal === 'auto' ? '自动调度生产' : (targetNodeObj && !targetNodeObj.is_local ? `派发至 ${targetNodeObj.name.replace(/^Colab\s*·\s*/,'Colab ')}` : '本地开始生产');
   document.getElementById('btnLaunch').disabled = targetBusy;
-  document.getElementById('btnLaunch').innerHTML = ICONS.play + (targetBusy ? '目标节点执行中...' : '下发智能生产');
+  document.getElementById('btnLaunch').innerHTML = ICONS.play + (targetBusy ? '目标节点执行中...' : targetLbl);
   document.getElementById('btnStop').style.display = viewHub.running ? 'inline-flex' : 'none';
   document.getElementById('runTag').textContent = isRemoteView ? `实时同步自 ${activeNode.name}` : '持久化存储于本地 SQLite';
 
@@ -1200,8 +1221,16 @@ async function pollAll() {
     box.scrollTop = box.scrollHeight;
   }
 
-  // Latest Job Cinema Preview (local SSD)
-  if (hub.latest_job && (!latestJob || latestJob.job_id !== hub.latest_job.job_id || latestJob.updated_at !== hub.latest_job.updated_at)) {
+  // Latest Job Cinema Preview (local SSD, clears cleanly if deleted)
+  if (!hub.latest_job) {
+    if (latestJob) {
+      latestJob = null;
+      const v = document.getElementById('prodVideo');
+      if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
+      document.getElementById('prodChannels').innerHTML = '';
+      document.getElementById('prodCritic').innerHTML = '<div style="font-size:12px;color:var(--text-3);">暂无本地已渲染样本，下发任务或从云端节点拉取即可检视。</div>';
+    }
+  } else if (!latestJob || latestJob.job_id !== hub.latest_job.job_id || latestJob.updated_at !== hub.latest_job.updated_at) {
     latestJob = hub.latest_job;
     renderProdStage(latestJob);
   }
@@ -1278,9 +1307,11 @@ async function stopMission() {
 
 /* View 2: Review Studio */
 let revIdx = 0;
+let revBatchFilter = '';
 async function loadReview(preferUnreviewed = false) {
   const st = document.getElementById('revFilter').value;
-  revJobs = await (await fetch(`/api/jobs?status=${encodeURIComponent(st)}`)).json();
+  const bq = revBatchFilter ? `&batch=${encodeURIComponent(revBatchFilter)}` : '';
+  revJobs = await (await fetch(`/api/jobs?status=${encodeURIComponent(st)}${bq}`)).json();
   const list = document.getElementById('revList');
   const ctr = document.getElementById('revCounter');
   if (!revJobs.length) {
@@ -1426,10 +1457,37 @@ async function submitRevision() {
   }
 }
 
+async function deleteCurrentReviewJob() {
+  if (!revCur) return toast('请先选择一条样本');
+  const curId = revCur.job_id;
+  if (!confirm(`确认永久删除样本「${curId}」及其本地输出文件？`)) return;
+  const res = await (await fetch('/api/jobs/delete', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({job_id: curId, remove_files: true}),
+  })).json();
+  if (res.ok) {
+    toast(`已删除样本 ${curId}`);
+    revCur = null;
+    if (latestJob && latestJob.job_id === curId) latestJob = null;
+    await loadReview(true);
+    pollAll();
+  } else {
+    toast(res.error || '删除失败');
+  }
+}
+
+function openBatchInReview(batchName) {
+  revBatchFilter = batchName || '';
+  document.getElementById('revFilter').value = 'ALL';
+  switchView('review', document.querySelectorAll('.nav-btn')[1], true);
+  if (revBatchFilter) toast(`已筛选批次：${revBatchFilter}（点击「审片工作台」左侧栏可重置）`);
+}
+
 /* View 3: Real Asset Library, PolyHaven 1,200+ CC0 Store & Custom Upload */
 let phType = 'models';
 let phCat = '';
 let phItems = [];
+let allAssetsCache = [];
 
 async function syncHdriDropdown() {
   try {
@@ -1444,19 +1502,48 @@ async function syncHdriDropdown() {
   } catch (e) {}
 }
 
-async function loadAssets() {
-  const rows = await (await fetch('/api/assets')).json();
+function renderAssetsTable() {
+  const q = (document.getElementById('assetSearchInp')?.value || '').trim().toLowerCase();
+  const cat = document.getElementById('assetCatFilter')?.value || 'ALL';
+  const filtered = allAssetsCache.filter(a => {
+    if (cat !== 'ALL' && a.category !== cat) return false;
+    if (q) {
+      const hay = `${a.asset_id} ${a.name} ${a.file_path} ${a.license_tag}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
   const b = document.getElementById('assetTotalBadge');
-  if (b) b.textContent = `${rows.length} 项`;
-  document.getElementById('assetTbody').innerHTML = rows.map(a =>
+  if (b) b.textContent = filtered.length === allAssetsCache.length ? `${allAssetsCache.length} 项` : `匹配 ${filtered.length} / ${allAssetsCache.length} 项`;
+  document.getElementById('assetTbody').innerHTML = filtered.map(a =>
     `<tr>
       <td><b>${esc(a.asset_id)}</b></td>
       <td>${esc(a.name)}</td>
       <td>${esc(a.category)}</td>
-      <td style="font-family:ui-monospace,monospace;font-size:11.5px;color:var(--text-2);">${esc(a.file_path)}</td>
-      <td><span class="status-pill" style="background:var(--green-soft);color:var(--green);">${esc(a.license_tag)}</span></td>
+      <td style="font-family:ui-monospace,monospace;font-size:11.5px;color:var(--text-2);">
+        <span class="status-pill" style="${a.file_exists ? 'background:var(--green-soft);color:var(--green);' : 'background:var(--red-soft);color:var(--red);'}margin-right:6px;">${a.file_exists ? '就绪' : '缺失'}</span>${esc(a.file_path)}
+      </td>
+      <td style="white-space:nowrap;">
+        <span class="status-pill" style="background:var(--green-soft);color:var(--green);margin-right:6px;">${esc(a.license_tag)}</span>
+        <button class="btn btn-sm" onclick="deleteAssetRow('${esc(a.asset_id)}')">移除</button>
+      </td>
     </tr>`
-  ).join('');
+  ).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--text-3);">无匹配资产</td></tr>';
+}
+
+async function deleteAssetRow(assetId) {
+  if (!confirm(`确认从资产台账移除「${assetId}」？（仅移除记录，不删除磁盘原文件）`)) return;
+  await fetch('/api/assets/delete', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({asset_id: assetId}),
+  });
+  toast(`已移除资产记录 ${assetId}`);
+  loadAssets(); pollAll();
+}
+
+async function loadAssets() {
+  allAssetsCache = await (await fetch('/api/assets')).json();
+  renderAssetsTable();
   syncHdriDropdown();
   if (!phItems.length) loadPolyhavenStore();
 }
@@ -1514,16 +1601,28 @@ async function loadPolyhavenStore() {
 async function installSinglePH(idx, btn) {
   const it = phItems[idx];
   if (!it) return;
+  const orig = btn ? btn.innerHTML : '';
   if (btn) { btn.disabled = true; btn.textContent = '下载中...'; }
   const res_q = document.getElementById('phRes')?.value || '1k';
   const sync_remotes = !!document.getElementById('phSyncRemotes')?.checked;
-  const res = await (await fetch('/api/assets/polyhaven/install', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({items: [it], resolution: res_q, sync_remotes}),
-  })).json();
-  const rSync = (res.remote_sync || []).filter(x => x.ok).length;
-  toast(res.ok ? `已入库 ${it.name}（总资产 ${res.total_assets} 项${rSync ? ` · 已同步 ${rSync} 台云端 GPU` : ''}）` : (res.error || '入库失败'));
-  loadAssets(); loadPolyhavenStore(); pollAll();
+  try {
+    const res = await (await fetch('/api/assets/polyhaven/install', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({items: [it], resolution: res_q, sync_remotes}),
+    })).json();
+    const rSync = (res.remote_sync || []).filter(x => x.ok).length;
+    toast(res.ok ? `已入库 ${it.name}（总资产 ${res.total_assets} 项${rSync ? ` · 已同步 ${rSync} 台云端 GPU` : ''}）` : (res.error || '入库失败'));
+    if (res.ok) {
+      it.installed = true;
+      if (btn) btn.outerHTML = '<span class="status-pill" style="background:var(--green-soft);color:var(--green);">已入库</span>';
+      loadAssets(); pollAll();
+    } else if (btn) {
+      btn.disabled = false; btn.innerHTML = orig;
+    }
+  } catch (e) {
+    toast('下载失败：' + e.message);
+    if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+  }
 }
 
 async function installVisiblePHBatch() {
@@ -1620,8 +1719,9 @@ async function loadBatchesAndExports() {
       <td style="color:var(--green);font-weight:600;">${b.approved}</td>
       <td style="color:var(--amber);">${b.failed}</td>
       <td style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn btn-sm" onclick="openBatchInReview('${esc(b.batch_name)}')">${ICONS.eye}审片</button>
         ${(b.pending > 0 || b.failed > 0) ? `<button class="btn btn-primary btn-sm" onclick="processBatch('${esc(b.batch_name)}')">${ICONS.play}跑待执行/自愈</button>` : ''}
-        <button class="btn btn-sm" onclick="exportBatch('${esc(b.batch_name)}')">${ICONS.download}导出</button>
+        <button class="btn btn-sm" ${b.approved > 0 ? '' : 'disabled title="需先在审片工作台通过至少 1 条样本"'} onclick="exportBatch('${esc(b.batch_name)}')">${ICONS.download}导出 (${b.approved})</button>
         <button class="btn btn-sm btn-danger" onclick="deleteBatch('${esc(b.batch_name)}')">${ICONS.trash}清理</button>
       </td>
     </tr>`
@@ -1701,9 +1801,13 @@ function openSettings() {
 async function saveSettings() {
   const model = document.getElementById('cfgModel').value;
   const key = document.getElementById('cfgKey').value.trim();
-  await fetch('/api/ai/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({model, api_key_override: key})});
+  const res = await (await fetch('/api/ai/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({model, api_key_override: key})})).json();
+  if (!res.ok) {
+    toast(res.error || '配置保存失败');
+    return;
+  }
   closeSheet();
-  toast(`已切换模型为 ${model}`);
+  toast(`已保存配置：${model}`);
   pollAll();
 }
 

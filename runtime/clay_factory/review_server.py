@@ -38,7 +38,7 @@ from .polyhaven_fetcher import (
     install_scene_pack,
     search_polyhaven_catalog,
 )
-from .queue_db import delete_batch, get_conn, get_stats, init_db, list_jobs, set_human_review
+from .queue_db import delete_asset, delete_batch, delete_job, get_conn, get_job, get_stats, init_db, list_jobs, set_human_review
 from .web_ui_html import STUDIO_HTML
 
 VIDEO_PRIORITY = [
@@ -468,7 +468,7 @@ class StudioHandler(BaseHTTPRequestHandler):
 
         elif parsed.path == "/api/overview":
             batches, asset_cnt = get_batch_breakdown()
-            self._send_json({"stats": get_stats(), "batches": batches, "asset_count": asset_cnt})
+            self._send_json({"stats": get_stats(), "batches": batches, "asset_count": asset_cnt, "assets_dir": ASSETS_DIR})
 
         elif parsed.path == "/api/jobs":
             st = (qs.get("status") or ["ALL"])[0]
@@ -492,7 +492,9 @@ class StudioHandler(BaseHTTPRequestHandler):
             if any(".." in x or "/" in x for x in (b, jid, fn)) or fn not in ("ai_scene_code.py", "description.json", "qa_report.json"):
                 self._send_json({"ok": False, "error": "Forbidden file"}, code=403)
                 return
-            fp = os.path.join(OUTPUTS_DIR, b, jid, fn)
+            jrec = get_job(jid) if jid else None
+            base_dir = (jrec.get("output_dir") if jrec else None) or os.path.join(OUTPUTS_DIR, b, jid)
+            fp = os.path.join(base_dir, fn)
             if not os.path.isfile(fp):
                 self._send_json({"ok": False, "error": "Not found"})
                 return
@@ -501,7 +503,12 @@ class StudioHandler(BaseHTTPRequestHandler):
 
         elif parsed.path == "/api/assets":
             conn = get_conn()
-            rows = [dict(r) for r in conn.execute("SELECT * FROM assets ORDER BY created_at DESC").fetchall()]
+            rows = []
+            for r in conn.execute("SELECT * FROM assets ORDER BY created_at DESC").fetchall():
+                d = dict(r)
+                fp = d.get("file_path") or ""
+                d["file_exists"] = fp.startswith("builtin://") or os.path.isfile(fp)
+                rows.append(d)
             conn.close()
             self._send_json(rows)
 
@@ -675,12 +682,25 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json(scan_res)
 
             elif parsed.path == "/api/ai/config":
+                if payload.get("api_key_override") is not None:
+                    raw_k = str(payload.get("api_key_override") or "").strip()
+                    if raw_k:
+                        if any(ch.isspace() or ord(ch) < 32 for ch in raw_k) or len(raw_k) < 20:
+                            self._send_json({"ok": False, "error": "密钥格式无效：不能包含空格、换行或命令行文本，请粘贴纯 Gemini API Key。"}, code=400)
+                            return
+                        RUNTIME_AI_CONFIG["api_key_override"] = raw_k
                 if payload.get("model"):
                     RUNTIME_AI_CONFIG["model"] = payload["model"]
                     RUNTIME_AI_CONFIG["vision_model"] = payload["model"]
-                if payload.get("api_key_override"):
-                    RUNTIME_AI_CONFIG["api_key_override"] = payload["api_key_override"]
                 self._send_json({"ok": True, "ai_status": get_ai_status()})
+
+            elif parsed.path == "/api/jobs/delete":
+                ok = delete_job(payload["job_id"], remove_files=bool(payload.get("remove_files", True)))
+                self._send_json({"ok": ok})
+
+            elif parsed.path == "/api/assets/delete":
+                ok = delete_asset(payload["asset_id"])
+                self._send_json({"ok": ok})
 
             elif parsed.path == "/api/review":
                 set_human_review(

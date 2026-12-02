@@ -159,6 +159,25 @@ def delete_batch(batch_name: str, remove_files: bool = False, db_path: str = DB_
     return deleted
 
 
+def delete_job(job_id: str, remove_files: bool = True, db_path: str = DB_PATH) -> bool:
+    conn = get_conn(db_path)
+    row = conn.execute("SELECT output_dir FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+    with conn:
+        cur = conn.execute("DELETE FROM jobs WHERE job_id=?", (job_id,))
+    conn.close()
+    if remove_files and row and row["output_dir"] and os.path.isdir(row["output_dir"]):
+        shutil.rmtree(row["output_dir"], ignore_errors=True)
+    return cur.rowcount > 0
+
+
+def delete_asset(asset_id: str, db_path: str = DB_PATH) -> bool:
+    conn = get_conn(db_path)
+    with conn:
+        cur = conn.execute("DELETE FROM assets WHERE asset_id=?", (asset_id,))
+    conn.close()
+    return cur.rowcount > 0
+
+
 def get_job(job_id: str, db_path: str = DB_PATH) -> Optional[Dict[str, Any]]:
     conn = get_conn(db_path)
     row = conn.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
