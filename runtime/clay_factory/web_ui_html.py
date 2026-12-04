@@ -259,6 +259,12 @@ STUDIO_HTML = r"""<!doctype html>
   .store-body { padding: 10px 11px; display: flex; flex-direction: column; gap: 5px; flex: 1; }
   .store-name { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .store-sub { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .table-wrap { width: 100%; overflow-x: auto; }
+  .prog-banner {
+    margin-top: 10px; padding: 10px 13px; border-radius: 11px;
+    background: var(--accent-soft); border: 1px solid rgba(0,113,227,0.22);
+  }
+  .prog-row { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 6px; font-variant-numeric: tabular-nums; }
   @media (max-width: 1100px) { .pack-grid { grid-template-columns: repeat(2, 1fr); } }
 
   /* Director Composer (Apple Intelligence style clean bar) */
@@ -753,10 +759,10 @@ STUDIO_HTML = r"""<!doctype html>
           <span id="assetTotalBadge" class="device-env-badge">0 项</span>
         </div>
       </div>
-      <table>
+      <div class="table-wrap"><table>
         <thead><tr><th>资产 ID</th><th>名称</th><th>分类</th><th>文件路径 / 健康状态</th><th>授权 / 操作</th></tr></thead>
         <tbody id="assetTbody"></tbody>
-      </table>
+      </table></div>
     </div>
   </section>
 
@@ -770,22 +776,25 @@ STUDIO_HTML = r"""<!doctype html>
     </div>
 
     <div class="card" style="margin-bottom:18px;">
-      <div class="card-title"><span class="left"><span data-ic="layers"></span>生产批次总览（100% 真实数据库记录）</span></div>
-      <table>
+      <div class="card-title">
+        <span class="left"><span data-ic="layers"></span>生产批次总览（100% 真实数据库记录）</span>
+        <button class="btn btn-sm btn-danger" onclick="purgeWasteJobs()"><span data-ic="trash"></span>一键清理全部驳回/失败废片</button>
+      </div>
+      <div class="table-wrap"><table>
         <thead><tr><th>批次名称</th><th>总样本</th><th>待执行</th><th>待审</th><th>已通过</th><th>未通过/驳回</th><th>操作</th></tr></thead>
         <tbody id="batchTbody"></tbody>
-      </table>
+      </table></div>
     </div>
 
     <div class="card">
       <div class="card-title">
-        <span class="left"><span data-ic="download"></span>已生成客户交付包（含 manifest.csv + QA 报告 + 授权清单）</span>
+        <span class="left"><span data-ic="download"></span>已生成客户交付包（含 manifest.csv + QA 报告 + SHA-256 + 授权清单）</span>
         <button class="btn btn-primary btn-sm" onclick="exportBatch('')"><span data-ic="download"></span>导出全部已通过样本</button>
       </div>
-      <table>
+      <div class="table-wrap"><table>
         <thead><tr><th>交付包文件名</th><th>体积</th><th>生成时间</th><th>下载</th></tr></thead>
         <tbody id="exportTbody"></tbody>
-      </table>
+      </table></div>
     </div>
   </section>
 </main>
@@ -1153,6 +1162,17 @@ async function pollAll() {
         <div class="dev-sub"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(viewHw.output_dir || '')}">${esc(viewHw.output_dir || '-')}</span></div>
       </div>
     </div>
+    ${viewHub.render_progress ? (() => {
+      const rp = viewHub.render_progress;
+      const etaTxt = rp.eta_sec != null ? `剩余约 ${Math.max(1, Math.round(rp.eta_sec))}s` : '估算耗时中...';
+      return `<div class="prog-banner">
+        <div class="prog-row">
+          <span>实时逐帧渲染：Pass ${rp.pass_index}/${rp.total_passes} · ${esc(rp.pass_name)}（第 ${rp.frame}/${rp.total_frames} 帧）</span>
+          <span>总进度 ${rp.overall_pct}% · 已耗 ${rp.elapsed_sec}s · ${etaTxt}</span>
+        </div>
+        <div class="dev-bar" style="margin:0;height:6px;background:rgba(0,113,227,0.16);"><i style="width:${Math.max(2, rp.overall_pct)}%;background:var(--accent);"></i></div>
+      </div>`;
+    })() : ''}
   `;
 
   // Nav pills
@@ -1762,6 +1782,13 @@ async function deleteBatch(name) {
   if (!confirm(`确认从数据库清理批次「${name}」？（将同时清理该批次输出文件）`)) return;
   const res = await (await fetch('/api/batches/delete', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({batch_name: name, remove_files: true})})).json();
   toast(res.ok ? `已清理批次 ${name}（共 ${res.deleted} 条）` : res.error);
+  loadBatchesAndExports(); pollAll();
+}
+
+async function purgeWasteJobs() {
+  if (!confirm('确认一键永久清理所有「人工驳回 / 机检未通过 / 失败」废片及输出目录？（已通过与待终审样本不受影响）')) return;
+  const res = await (await fetch('/api/jobs/purge_waste', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})).json();
+  toast(res.ok ? `已清理 ${res.deleted} 条废片并释放磁盘空间` : (res.error || '清理失败'));
   loadBatchesAndExports(); pollAll();
 }
 

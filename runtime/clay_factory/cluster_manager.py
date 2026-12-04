@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .config import OUTPUTS_DIR
 from .llm_client import RUNTIME_AI_CONFIG, get_api_keys
+from .net_utils import open_url
 from .queue_db import get_conn
 
 CLUSTER_SCHEMA_SQL = """
@@ -91,7 +92,7 @@ def _http_json(
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with open_url(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -100,7 +101,7 @@ def _http_bytes(url: str, token: str = "", timeout: float = 120.0) -> bytes:
     if token:
         headers["X-Aura-Token"] = token
     req = urllib.request.Request(url, headers=headers, method="GET")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with open_url(req, timeout=timeout) as resp:
         return resp.read()
 
 
@@ -198,6 +199,7 @@ def _poll_one_remote(node: Dict[str, Any]) -> Dict[str, Any]:
             "events": (agents.get("events") or [])[-20:],
             "ai_status": agents.get("ai_status"),
             "latest_job": agents.get("latest_job"),
+            "render_progress": agents.get("render_progress"),
         }
         base["stats"] = ov.get("stats")
         base["asset_count"] = ov.get("asset_count", 0)
@@ -222,6 +224,7 @@ def get_cluster_snapshot(local_telemetry: dict, local_agents: dict, local_overvi
             "events": (local_agents.get("events") or [])[-20:],
             "ai_status": local_agents.get("ai_status"),
             "latest_job": local_agents.get("latest_job"),
+            "render_progress": local_agents.get("render_progress"),
         },
         "stats": local_overview.get("stats"),
         "asset_count": local_overview.get("asset_count", 0),

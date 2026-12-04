@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .asset_registry import register_assets
 from .config import ASSETS_DIR
+from .net_utils import open_url
 from .queue_db import get_conn
 
 CURATED_HDRIS = [
@@ -70,7 +71,7 @@ _CATALOG_TTL_SEC = 600.0
 
 def _http_get_json(url: str, timeout: int = 18) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": "AURA-Studio-WorldModel/1.1"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with open_url(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -80,7 +81,7 @@ def _download_file(url: str, dest: str, timeout: int = 60) -> int:
         return os.path.getsize(dest)
     req = urllib.request.Request(url, headers={"User-Agent": "AURA-Studio-WorldModel/1.1"})
     tmp = dest + ".part"
-    with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as out:
+    with open_url(req, timeout=timeout) as resp, open(tmp, "wb") as out:
         while True:
             chunk = resp.read(256 * 1024)
             if not chunk:

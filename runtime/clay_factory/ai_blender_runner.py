@@ -14,8 +14,10 @@ import importlib.util
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
+import time
 
 import bpy
 from mathutils import Matrix, Vector
@@ -33,6 +35,7 @@ class SceneSDK:
         self._cam_aim_fn = None
         self._hdri_loaded = False
         self._stage_built = False
+        self._loaded_asset_count = 0
         self.assets_dir = os.environ.get("AURA_ASSETS_DIR") or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets"))
 
     def _resolve_asset_path(self, ref: str) -> str:
@@ -359,8 +362,18 @@ class SceneSDK:
         nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
         return m
 
-    def build_pbr_stage(self, style: str = "interior_wood", size: float = 24.0):
+    def build_pbr_stage(self, style: str = "interior_wood", size: float = 24.0, **_extra):
         """Build a photorealistic PBR architectural floor + open-front backdrop + soft cinema area lights."""
+        if style not in ("interior_wood", "industrial_concrete", "outdoor_asphalt", "studio_cyc"):
+            low_s = str(style).lower()
+            if any(k in low_s for k in ("asphalt", "road", "street", "outdoor")):
+                style = "outdoor_asphalt"
+            elif any(k in low_s for k in ("concrete", "industrial", "workshop", "factory")):
+                style = "industrial_concrete"
+            elif any(k in low_s for k in ("studio", "cyc")):
+                style = "studio_cyc"
+            else:
+                style = "interior_wood"
         self._stage_built = True
         floor_mat = self._make_pbr_procedural_mat(style, is_wall=False)
         self.box("Ground_PBR_Floor", (0, 0, -0.05), (size, size, 0.10), floor_mat, bevel=0.0)
@@ -373,15 +386,38 @@ class SceneSDK:
             self.box("Stage_Back_Baseboard", (0.0, 3.49, 0.07), (12.0, 0.03, 0.14), trim_mat, bevel=0.005)
             self.box("Stage_Side_Wall", (-4.8, 0.4, 2.2), (0.20, 6.6, 4.4), wall_mat, bevel=0.0)
             self.box("Stage_Side_Baseboard", (-4.69, 0.4, 0.07), (0.03, 6.6, 0.14), trim_mat, bevel=0.005)
-            # Soft cinema window key + subtle cool fill + warm rim
+            if style == "interior_wood":
+                # Subtle textured architectural area rug anchoring the foreground furniture vignette
+                rug_mat = self.mat("Arch_Woven_Rug", (0.48, 0.44, 0.39), metallic=0.0, roughness=0.92)
+                self.box("Stage_Area_Rug", (0.0, 0.35, 0.004), (3.4, 2.4, 0.008), rug_mat, bevel=0.003)
+            # Soft cinema window key + subtle cool fill
             self.area_light("Stage_SoftKey", (3.2, -2.6, 3.1), aim=(0.0, 0.2, 0.7), size=2.6, rgb=(1.0, 0.94, 0.86), energy=260.0)
             self.area_light("Stage_CoolFill", (-3.0, -2.8, 2.4), aim=(0.0, 0.3, 0.7), size=3.2, rgb=(0.82, 0.90, 1.0), energy=110.0)
+        elif style == "outdoor_asphalt":
+            # Authentic urban street architecture: concrete sidewalk + beveled granite curb + lane dashes + rear architectural building facade (prevents empty floating horizon!)
+            sidewalk_mat = self._make_pbr_procedural_mat("industrial_concrete", is_wall=False)
+            curb_mat = self.mat("Street_Curb_Stone", (0.42, 0.41, 0.39), metallic=0.0, roughness=0.78)
+            lane_mat = self.mat("Road_Lane_Paint", (0.76, 0.72, 0.56), metallic=0.0, roughness=0.65)
+            facade_mat = self._make_pbr_procedural_mat("industrial_concrete", is_wall=True)
+            glass_mat = self.mat("Storefront_Glass", (0.10, 0.14, 0.19), metallic=0.35, roughness=0.08)
+            trim_mat = self.mat("Facade_Steel_Trim", (0.15, 0.16, 0.18), metallic=0.75, roughness=0.35)
+            self.box("Street_Sidewalk", (0.0, 5.2, 0.065), (size, 5.4, 0.13), sidewalk_mat, bevel=0.01)
+            self.box("Street_Curb", (0.0, 2.52, 0.07), (size, 0.22, 0.14), curb_mat, bevel=0.015)
+            for idx in range(-3, 4):
+                self.box(f"Road_Lane_Dash_{idx+3}", (idx * 3.6, -1.75, 0.003), (1.7, 0.14, 0.006), lane_mat, bevel=0.0)
+            # Rear urban warehouse/loft building facade at y=7.8m (never obstructs camera in y<0)
+            self.box("Street_Rear_Facade", (0.0, 7.8, 3.6), (size, 0.4, 7.2), facade_mat, bevel=0.0)
+            for bx in (-7.5, -2.5, 2.5, 7.5):
+                self.box(f"Facade_Window_{bx}", (bx, 7.58, 2.1), (3.4, 0.08, 2.6), glass_mat, bevel=0.01)
+                self.box(f"Facade_Mullion_{bx}", (bx, 7.52, 2.1), (0.08, 0.10, 2.6), trim_mat, bevel=0.0)
+                self.box(f"Facade_Pilaster_{bx}", (bx + 2.5, 7.50, 3.6), (0.45, 0.28, 7.2), curb_mat, bevel=0.01)
+            self.area_light("Street_SkyFill", (-4.0, -5.0, 6.5), aim=(0.0, 0.0, 0.8), size=6.0, rgb=(0.88, 0.92, 1.0), energy=180.0)
         elif style == "studio_cyc":
             self.area_light("Studio_KeyBox", (2.8, -2.4, 3.0), aim=(0.0, 0.0, 0.65), size=2.8, rgb=(1.0, 0.96, 0.91), energy=280.0)
             self.area_light("Studio_RimBox", (-2.6, 2.4, 2.8), aim=(0.0, 0.0, 0.65), size=2.2, rgb=(0.86, 0.92, 1.0), energy=180.0)
         return floor_mat
 
-    def load_asset(self, file_path, name="Imported_Asset", loc=(0, 0, 0), target_height=None, rot=(0, 0, 0)):
+    def load_asset(self, file_path, name="Imported_Asset", loc=(0, 0, 0), target_height=None, rot=(0, 0, 0), **_extra):
         """Load a REAL external .glb/.gltf/.fbx/.obj/.blend 3D asset in 1:1 real-world meters (or target_height) with exact post-rotation grounding."""
         file_path = self._resolve_asset_path(str(file_path))
         if not os.path.isfile(file_path):
@@ -429,6 +465,7 @@ class SceneSDK:
             bpy.context.view_layer.update()
         else:
             root.location = loc
+        self._loaded_asset_count += 1
         return root
 
     def load_hdri(self, hdri_path, strength=1.0):
@@ -640,7 +677,31 @@ def setup_base_lighting(lighting: dict, is_clay: bool = False):
         rim.rotation_euler = (math.radians(50), 0.0, math.radians(135))
 
 
-def render_pass(scene, tmp_dir, out_mp4, ffmpeg_bin, fps, samples=20):
+def _write_progress(progress_path: str, payload: dict):
+    if not progress_path:
+        return
+    try:
+        tmp = progress_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp, progress_path)
+    except Exception:
+        pass
+
+
+def render_pass(
+    scene,
+    tmp_dir,
+    out_mp4,
+    ffmpeg_bin,
+    fps,
+    samples=20,
+    pass_name="Target",
+    pass_index=1,
+    total_passes=5,
+    progress_path="",
+    run_t0=0.0,
+):
     os.makedirs(tmp_dir, exist_ok=True)
     scene.render.image_settings.file_format = "PNG"
     scene.render.filepath = os.path.join(tmp_dir, "frame_")
@@ -648,17 +709,59 @@ def render_pass(scene, tmp_dir, out_mp4, ffmpeg_bin, fps, samples=20):
         scene.eevee.taa_render_samples = samples
     elif scene.render.engine == "CYCLES":
         scene.cycles.samples = samples
-    bpy.ops.render.render(animation=True)
-    subprocess.check_call([
-        ffmpeg_bin, "-y", "-v", "error", "-framerate", str(fps),
-        "-i", os.path.join(tmp_dir, "frame_%04d.png"),
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "fast",
-        "-r", str(fps), out_mp4,
-    ])
-    for fn in os.listdir(tmp_dir):
-        if fn.endswith(".png"):
-            os.remove(os.path.join(tmp_dir, fn))
-    os.rmdir(tmp_dir)
+
+    total_frames = max(1, int(scene.frame_end) - int(scene.frame_start) + 1)
+    pass_t0 = time.time()
+    base_t0 = run_t0 or pass_t0
+
+    def _on_frame_done(scn, *_args):
+        cur_f = max(1, int(scn.frame_current) - int(scn.frame_start) + 1)
+        pass_frac = min(1.0, cur_f / total_frames)
+        overall_pct = round(((pass_index - 1 + pass_frac) / max(1, total_passes)) * 100.0, 1)
+        elapsed = max(0.1, time.time() - base_t0)
+        pass_elapsed = max(0.1, time.time() - pass_t0)
+        rem_in_pass = (pass_elapsed / cur_f) * max(0, total_frames - cur_f)
+        # Rough weighted ETA across remaining passes (Target/Clay heavier than Depth/Normal)
+        rem_passes_est = max(0, total_passes - pass_index) * (pass_elapsed * (0.45 if pass_index == 1 else 0.7))
+        _write_progress(progress_path, {
+            "pass_name": pass_name,
+            "pass_index": pass_index,
+            "total_passes": total_passes,
+            "frame": cur_f,
+            "total_frames": total_frames,
+            "pass_pct": round(pass_frac * 100.0, 1),
+            "overall_pct": overall_pct,
+            "elapsed_sec": round(elapsed, 1),
+            "eta_sec": round(rem_in_pass + rem_passes_est, 1),
+            "updated_at": time.time(),
+        })
+
+    _write_progress(progress_path, {
+        "pass_name": pass_name,
+        "pass_index": pass_index,
+        "total_passes": total_passes,
+        "frame": 0,
+        "total_frames": total_frames,
+        "pass_pct": 0.0,
+        "overall_pct": round(((pass_index - 1) / max(1, total_passes)) * 100.0, 1),
+        "elapsed_sec": round(time.time() - base_t0, 1),
+        "eta_sec": None,
+        "updated_at": time.time(),
+    })
+
+    bpy.app.handlers.render_post.append(_on_frame_done)
+    try:
+        bpy.ops.render.render(animation=True)
+        subprocess.check_call([
+            ffmpeg_bin, "-y", "-v", "error", "-framerate", str(fps),
+            "-i", os.path.join(tmp_dir, "frame_%04d.png"),
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "fast",
+            "-r", str(fps), out_mp4,
+        ])
+    finally:
+        if _on_frame_done in bpy.app.handlers.render_post:
+            bpy.app.handlers.render_post.remove(_on_frame_done)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def create_lod0_proxies(clay_mat):
@@ -847,28 +950,38 @@ def main():
 
     export_4d_gt(scene.camera, sdk.tracked, recipe, args.out_dir)
 
+    prog_path = os.path.join(args.out_dir, "_render_progress.json")
+    run_t0 = time.time()
+    inc_lod = bool(recipe.get("include_multi_lod", True))
+    inc_gt = bool(recipe.get("include_world_gt", True))
+    total_passes = 2 + (1 if inc_lod else 0) + (2 if inc_gt else 0)
+    p_idx = 1
+
     # 1. Target pass (48 samples for Cycles OptiX/CUDA photoreal + OIDN denoise; 24 for EEVEE)
     tgt_samples = 48 if scene.render.engine == "CYCLES" else 24
-    render_pass(scene, os.path.join(args.out_dir, "_tmp_target"), os.path.join(args.out_dir, "target.mp4"), args.ffmpeg, recipe["fps"], samples=tgt_samples)
+    render_pass(scene, os.path.join(args.out_dir, "_tmp_target"), os.path.join(args.out_dir, "target.mp4"), args.ffmpeg, recipe["fps"], samples=tgt_samples, pass_name="Target 写实成片", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
+    p_idx += 1
 
     # 2. Clay LOD2 pass + save clean .blend
     clay_mat = make_clay_mat()
     setup_base_lighting(recipe.get("lighting", {}), is_clay=True)
     override_all_mesh_mats(clay_mat)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(args.out_dir, "scene_clay.blend"), compress=True)
-    render_pass(scene, os.path.join(args.out_dir, "_tmp_clay2"), os.path.join(args.out_dir, "clay_lod2.mp4"), args.ffmpeg, recipe["fps"], samples=16)
+    render_pass(scene, os.path.join(args.out_dir, "_tmp_clay2"), os.path.join(args.out_dir, "clay_lod2.mp4"), args.ffmpeg, recipe["fps"], samples=16, pass_name="白模 Clay LOD2", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
+    p_idx += 1
 
     # 3. Optional Multi-LOD LOD0 pass
-    if recipe.get("include_multi_lod", True):
+    if inc_lod:
         hidden, proxies = create_lod0_proxies(clay_mat)
-        render_pass(scene, os.path.join(args.out_dir, "_tmp_clay0"), os.path.join(args.out_dir, "clay_lod0_box.mp4"), args.ffmpeg, recipe["fps"], samples=12)
+        render_pass(scene, os.path.join(args.out_dir, "_tmp_clay0"), os.path.join(args.out_dir, "clay_lod0_box.mp4"), args.ffmpeg, recipe["fps"], samples=12, pass_name="粗白模 LOD0", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
+        p_idx += 1
         for pr in proxies:
             bpy.data.objects.remove(pr, do_unlink=True)
         for o in hidden:
             o.hide_render = False
 
     # 4. Optional World-Model 4D Depth + Normal passes (headless Colab safe: stay on 1-sample Cycles when engine=CYCLES!)
-    if recipe.get("include_world_gt", True):
+    if inc_gt:
         prev_eng = scene.render.engine
         scene.view_settings.view_transform = "Raw"
         if prev_eng == "CYCLES":
@@ -881,15 +994,21 @@ def main():
             scene.render.engine = "BLENDER_EEVEE"
             gt_samples = 4
         override_all_mesh_mats(make_depth_mat(1.0, 26.0))
-        render_pass(scene, os.path.join(args.out_dir, "_tmp_depth"), os.path.join(args.out_dir, "aux_depth.mp4"), args.ffmpeg, recipe["fps"], samples=gt_samples)
+        render_pass(scene, os.path.join(args.out_dir, "_tmp_depth"), os.path.join(args.out_dir, "aux_depth.mp4"), args.ffmpeg, recipe["fps"], samples=gt_samples, pass_name="深度 Depth GT", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
+        p_idx += 1
         override_all_mesh_mats(make_normal_mat())
-        render_pass(scene, os.path.join(args.out_dir, "_tmp_normal"), os.path.join(args.out_dir, "aux_normal.mp4"), args.ffmpeg, recipe["fps"], samples=gt_samples)
+        render_pass(scene, os.path.join(args.out_dir, "_tmp_normal"), os.path.join(args.out_dir, "aux_normal.mp4"), args.ffmpeg, recipe["fps"], samples=gt_samples, pass_name="法线 Normal GT", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
         if prev_eng == "CYCLES":
             scene.cycles.max_bounces = prev_bounces
             scene.cycles.use_denoising = prev_denoise
         scene.render.engine = prev_eng
 
-    print(f"[AI_BLENDER_RUNNER] Done -> {args.out_dir}")
+    if os.path.isfile(prog_path):
+        try:
+            os.remove(prog_path)
+        except Exception:
+            pass
+    print(f"[AI_BLENDER_RUNNER] Done -> {args.out_dir} (real_assets_loaded={sdk._loaded_asset_count})")
 
 
 if __name__ == "__main__":

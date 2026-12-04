@@ -59,6 +59,8 @@ class LiveAgentHub:
         self.active_edge: Optional[List[str]] = None
         self.events: List[Dict[str, Any]] = []
         self.cancel_flag = False
+        self.active_proc: Optional[subprocess.Popen] = None
+        self.active_out_dir: str = ""
 
     def reset_for_run(self, brief: str):
         with self.lock:
@@ -66,6 +68,7 @@ class LiveAgentHub:
             self.cancel_flag = False
             self.current_brief = brief
             self.active_edge = None
+            self.active_out_dir = ""
             for k in self.agent_states:
                 self.agent_states[k] = {"status": "IDLE", "detail": "等待上游交接", "updated_at": time.time()}
 
@@ -82,10 +85,24 @@ class LiveAgentHub:
             if len(self.events) > 250:
                 self.events = self.events[-250:]
 
+    def read_render_progress(self) -> Optional[Dict[str, Any]]:
+        od = self.active_out_dir
+        if not self.running or not od:
+            return None
+        pp = os.path.join(od, "_render_progress.json")
+        if not os.path.isfile(pp):
+            return None
+        try:
+            with open(pp, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return None
+
     def snapshot(self) -> Dict[str, Any]:
         with self.lock:
             if not self.events:
                 self.events = load_recent_agent_events(80)
+            prog = self.read_render_progress()
             return {
                 "running": self.running,
                 "brief": self.current_brief,
@@ -93,6 +110,7 @@ class LiveAgentHub:
                 "agents_meta": AGENTS_META,
                 "agent_states": dict(self.agent_states),
                 "active_edge": self.active_edge,
+                "render_progress": prog,
                 "events": list(self.events[-80:]),
             }
 
@@ -297,31 +315,60 @@ def _execute_shot_pipeline(
             selected_hdri=selected_hdri,
             available_models=disk_assets["models"],
         )
+
+        # Static Anti-Primitive Quality Guard (0.01s pre-check saves 100% wasted GPU renders on Lego boxes!)
+        load_asset_calls = len(re.findall(r"sdk\.load_asset\s*\(", scene_code))
+        has_pbr_stage = bool(re.search(r"sdk\.build_pbr_stage\s*\(", scene_code))
+        if len(disk_assets["models"]) >= 3 and (load_asset_calls < 2 or not has_pbr_stage):
+            fix_feedback = (
+                f"[STATIC_QUALITY_GUARD] Rejected BEFORE rendering: found only {load_asset_calls} `sdk.load_asset(...)` calls "
+                f"and `sdk.build_pbr_stage(...)`={has_pbr_stage}. "
+                "You MUST call `sdk.build_pbr_stage(style=...)` AND load at least 4 REAL scanned CC0 models via `sdk.load_asset(asset_id, target_height=None)` — ZERO Lego primitive heroes!"
+            )
+            AGENT_HUB.log("scene_coder_agent", "heal", f"[{job_id}] 静态质检拦截廉价方块代码 → 立即重写", fix_feedback, job_id)
+            continue
+
         code_path = os.path.join(out_dir, "ai_scene_code.py")
         with open(code_path, "w", encoding="utf-8") as cf:
             cf.write(scene_code)
-        AGENT_HUB.set_agent("scene_coder_agent", "PASS", f"已输出 {len(scene_code.splitlines())} 行 Blender 源码")
-        AGENT_HUB.log("scene_coder_agent", "code", f"[{job_id}] Blender Python 源码就绪", f"共 {len(scene_code.splitlines())} 行代码（已写入 ai_scene_code.py）\n\n" + "\n".join(scene_code.splitlines()[:18]) + "\n...", job_id)
+        AGENT_HUB.set_agent("scene_coder_agent", "PASS", f"已输出 {len(scene_code.splitlines())} 行源码（载入 {load_asset_calls} 个真实 3D 模型）")
+        AGENT_HUB.log("scene_coder_agent", "code", f"[{job_id}] Blender Python 源码就绪", f"共 {len(scene_code.splitlines())} 行代码（载入 {load_asset_calls} 个真实 CC0 资产）\n\n" + "\n".join(scene_code.splitlines()[:18]) + "\n...", job_id)
 
-        # AGENT 4: RENDER & 4D GT AGENT
+        # AGENT 4: RENDER & 4D GT AGENT (Popen for instant cancel + live frame-by-frame progress)
+        AGENT_HUB.active_out_dir = out_dir
         AGENT_HUB.set_agent("render_4d_agent", "WORKING", "无头 Blender 渲染 6 通道 + 4D 真值中...", edge_from="scene_coder_agent")
-        AGENT_HUB.log("render_4d_agent", "action", f"[{job_id}] 启动无头多通道渲染", f"渲染引擎 {recipe.get('engine', 'BLENDER_EEVEE')} · {recipe['width']}×{recipe['height']} · {recipe['frames']} 帧 + 预飞视线遮挡门禁...", job_id)
+        AGENT_HUB.log("render_4d_agent", "action", f"[{job_id}] 启动无头多通道渲染", f"渲染引擎 {recipe.get('engine', 'BLENDER_EEVEE')} · {recipe['width']}×{recipe['height']} · {recipe['frames']} 帧 + 实时逐帧进度追踪...", job_id)
         cmd = [
             find_blender(), "-b", "--factory-startup", "--python-exit-code", "1",
             "--python", AI_RUNNER_SCRIPT,
             "--", "--recipe", recipe_path, "--scene-code", code_path, "--out-dir", out_dir, "--ffmpeg", find_ffmpeg(),
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        AGENT_HUB.active_proc = proc
+        try:
+            stdout_txt, stderr_txt = proc.communicate(timeout=600)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            stdout_txt, stderr_txt = proc.communicate()
+        finally:
+            AGENT_HUB.active_proc = None
+            AGENT_HUB.active_out_dir = ""
+
+        if AGENT_HUB.cancel_flag:
+            update_job_result(job_id, "FAILED", render_sec=round(time.time() - t_start, 2), error_message="用户手动中止渲染")
+            AGENT_HUB.log("render_4d_agent", "error", f"[{job_id}] 已秒级强杀 Blender 进程并中止任务", "已安全回收计算资源。", job_id)
+            return False
+
         expected_ok = (
             proc.returncode == 0
             and os.path.isfile(os.path.join(out_dir, "target.mp4"))
             and os.path.isfile(os.path.join(out_dir, "clay_lod2.mp4"))
         )
         if not expected_ok:
-            err_tail = ((proc.stderr or "") + "\n" + (proc.stdout or ""))[-900:]
+            err_tail = ((stderr_txt or "") + "\n" + (stdout_txt or ""))[-900:]
             AGENT_HUB.set_agent("render_4d_agent", "ERROR", "预飞/Blender 检出异常，交回代码 Agent 自愈")
             AGENT_HUB.log("render_4d_agent", "heal", f"[{job_id}] 捕获 Blender / 预飞报错 → 秒级触发代码自愈", err_tail, job_id)
-            fix_feedback = f"Blender/Preflight execution failed (rc={proc.returncode}):\n{err_tail}\nFix ALL Python/Blender 5.2 API or camera occlusion errors cleanly."
+            fix_feedback = f"Blender/Preflight execution failed (rc={proc.returncode}):\n{err_tail}\nFix ALL Python/Blender API or camera occlusion errors cleanly."
             continue
 
         build_vertical_hud(job_id, out_dir, fps=fps)
@@ -358,7 +405,7 @@ def _execute_shot_pipeline(
             '  "clipping_or_floating": true or false,\n'
             '  "camera_blocked": true or false,\n'
             '  "visual_summary_cn": "2句犀利专业点评（直言材质真实度、比例/贴地物理性、光影氛围与白模几何贴合度）",\n'
-            '  "actionable_code_fix": "若未通过，给出给 Blender 代码 Agent 的精确修复代码指令；若通过填无"\n'
+            '  "actionable_code_fix": "若未通过，用清晰中文自然语言描述需要调整的构图、贴地位置、机位距离、光照强度或资产替换（严禁臆造不存在的 Python 参数名）；若通过填无"\n'
             "}"
         )
         vlm_res = call_gemini(vlm_prompt, image_paths=[contact_sheet], expect_json=True, temperature=0.2)
@@ -698,32 +745,40 @@ def _process_batch_worker(batch_name: Optional[str], include_failed: bool):
 
 
 def revise_job_async(job_id: str, feedback: str) -> dict:
-    if AGENT_HUB.running:
-        return {"ok": False, "error": "当前已有 Agent 任务在执行，请等待完成后再提交修订。"}
+    with AGENT_HUB.lock:
+        if AGENT_HUB.running:
+            return {"ok": False, "error": "当前已有 Agent 任务在执行，请等待完成后再提交修订。"}
+        AGENT_HUB.running = True
     t = threading.Thread(target=_run_human_revision, args=(job_id, feedback), daemon=True)
     t.start()
     return {"ok": True}
 
 
 def run_existing_job_async(job_id: str) -> dict:
-    if AGENT_HUB.running:
-        return {"ok": False, "error": "当前已有 Agent 任务在执行，请等待完成后再启动。"}
+    with AGENT_HUB.lock:
+        if AGENT_HUB.running:
+            return {"ok": False, "error": "当前已有 Agent 任务在执行，请等待完成后再启动。"}
+        AGENT_HUB.running = True
     t = threading.Thread(target=_run_existing_job_worker, args=(job_id,), daemon=True)
     t.start()
     return {"ok": True}
 
 
 def process_batch_async(batch_name: Optional[str] = None, include_failed: bool = True) -> dict:
-    if AGENT_HUB.running:
-        return {"ok": False, "error": "当前已有 Agent 任务在执行，请等待完成后再启动批量处理。"}
+    with AGENT_HUB.lock:
+        if AGENT_HUB.running:
+            return {"ok": False, "error": "当前已有 Agent 任务在执行，请等待完成后再启动批量处理。"}
+        AGENT_HUB.running = True
     t = threading.Thread(target=_process_batch_worker, args=(batch_name, include_failed), daemon=True)
     t.start()
     return {"ok": True}
 
 
 def launch_mission_async(**kwargs) -> dict:
-    if AGENT_HUB.running:
-        return {"ok": False, "error": "6-Agent 协同管线正在执行中，请等待当前任务完成或点击中止。"}
+    with AGENT_HUB.lock:
+        if AGENT_HUB.running:
+            return {"ok": False, "error": "6-Agent 协同管线正在执行中，请等待当前任务完成或点击中止。"}
+        AGENT_HUB.running = True
     t = threading.Thread(target=run_autonomous_mission, kwargs=kwargs, daemon=True)
     t.start()
     return {"ok": True}
@@ -731,4 +786,16 @@ def launch_mission_async(**kwargs) -> dict:
 
 def stop_mission() -> dict:
     AGENT_HUB.cancel_flag = True
-    return {"ok": True, "message": "已向 6-Agent 调度中心发送中止指令"}
+    proc = AGENT_HUB.active_proc
+    killed = False
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2.0)
+            except Exception:
+                proc.kill()
+            killed = True
+        except Exception:
+            pass
+    return {"ok": True, "killed_blender": killed, "message": "已立即中止任务并终止 Blender 渲染进程" if killed else "已向 6-Agent 调度中心发送中止指令"}

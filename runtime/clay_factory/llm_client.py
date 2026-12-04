@@ -14,6 +14,8 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional
 
+from .net_utils import open_url
+
 RUNTIME_AI_CONFIG: Dict[str, Any] = {
     "provider": "gemini",
     "model": os.environ.get("CLAY_FACTORY_MODEL", "gemini-3-flash-preview"),
@@ -115,7 +117,7 @@ def call_gemini(
                 headers={"Content-Type": "application/json"},
             )
             try:
-                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                with open_url(req, timeout=timeout) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 cand = data["candidates"][0]["content"]["parts"]
                 text = "".join(p.get("text", "") for p in cand).strip()
@@ -127,7 +129,7 @@ def call_gemini(
                 except Exception:
                     pass
                 last_err = RuntimeError(f"Gemini HTTP {e.code} ({try_model}): {err_body}")
-                if e.code in (404, 429, 500, 503):
+                if e.code in (404, 429, 500, 502, 503, 504):
                     continue
                 raise last_err
             except Exception as e:

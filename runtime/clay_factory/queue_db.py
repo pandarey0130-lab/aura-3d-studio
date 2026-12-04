@@ -89,6 +89,43 @@ def init_db(db_path: str = DB_PATH) -> None:
     conn.close()
 
 
+def recover_zombie_running_jobs(db_path: str = DB_PATH) -> int:
+    """Reset any jobs stranded in RUNNING state after a crash or server restart."""
+    conn = get_conn(db_path)
+    with conn:
+        cur = conn.execute(
+            """
+            UPDATE jobs
+            SET status='FAILED',
+                error_message='上次渲染因服务重启中断，可点击「AI 自动运行 / 修复」重新执行',
+                updated_at=?
+            WHERE status='RUNNING'
+            """,
+            (time.time(),),
+        )
+        cnt = cur.rowcount
+    conn.close()
+    return cnt
+
+
+def purge_rejected_and_failed_jobs(remove_files: bool = True, db_path: str = DB_PATH) -> int:
+    """One-click commercial cleanup of REJECTED_HUMAN / FAILED / AUTO_QA_FAIL waste clips."""
+    conn = get_conn(db_path)
+    rows = conn.execute(
+        "SELECT job_id, output_dir FROM jobs WHERE status IN ('REJECTED_HUMAN', 'FAILED', 'AUTO_QA_FAIL')"
+    ).fetchall()
+    with conn:
+        cur = conn.execute("DELETE FROM jobs WHERE status IN ('REJECTED_HUMAN', 'FAILED', 'AUTO_QA_FAIL')")
+        cnt = cur.rowcount
+    conn.close()
+    if remove_files:
+        for r in rows:
+            od = r["output_dir"] or ""
+            if od and os.path.isdir(od):
+                shutil.rmtree(od, ignore_errors=True)
+    return cnt
+
+
 def insert_agent_event(agent_id: str, kind: str, title: str, content: str, job_id: str = "", db_path: str = DB_PATH) -> Dict[str, Any]:
     ts = time.strftime("%H:%M:%S")
     now = time.time()

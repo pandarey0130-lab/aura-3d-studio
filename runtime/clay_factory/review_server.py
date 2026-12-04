@@ -38,7 +38,19 @@ from .polyhaven_fetcher import (
     install_scene_pack,
     search_polyhaven_catalog,
 )
-from .queue_db import delete_asset, delete_batch, delete_job, get_conn, get_job, get_stats, init_db, list_jobs, set_human_review
+from .queue_db import (
+    delete_asset,
+    delete_batch,
+    delete_job,
+    get_conn,
+    get_job,
+    get_stats,
+    init_db,
+    list_jobs,
+    purge_rejected_and_failed_jobs,
+    recover_zombie_running_jobs,
+    set_human_review,
+)
 from .web_ui_html import STUDIO_HTML
 
 VIDEO_PRIORITY = [
@@ -698,6 +710,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                 ok = delete_job(payload["job_id"], remove_files=bool(payload.get("remove_files", True)))
                 self._send_json({"ok": ok})
 
+            elif parsed.path == "/api/jobs/purge_waste":
+                cnt = purge_rejected_and_failed_jobs(remove_files=True)
+                self._send_json({"ok": True, "deleted": cnt})
+
             elif parsed.path == "/api/assets/delete":
                 ok = delete_asset(payload["asset_id"])
                 self._send_json({"ok": ok})
@@ -752,6 +768,9 @@ def start_review_server(host: str = "127.0.0.1", port: int = 8765):
     from .asset_registry import init_default_registry
     stop_review_server()
     init_db()
+    recovered = recover_zombie_running_jobs()
+    if recovered:
+        print(f"[AURA Studio] Recovered {recovered} zombie RUNNING job(s) -> FAILED", flush=True)
     init_cluster_db()
     os.makedirs(ASSETS_DIR, exist_ok=True)
     # Auto-register starter & bundled CC0 3D models / HDRIs on first boot on any machine
