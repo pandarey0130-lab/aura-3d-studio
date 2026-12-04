@@ -401,43 +401,243 @@ STUDIO_HTML = r"""<!DOCTYPE html>
     font-family: ui-monospace, "SF Mono", Menlo, monospace;
   }
 
-  /* ==================== VIEW 2: SCREENING ROOM (FRAME.IO STYLE) ==================== */
+  /* ==================== VIEW 2: SCREENING ROOM (DAVINCI x FRAME.IO PRO) ==================== */
   .view-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
   .view-bar h2 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
   .view-bar p { margin: 2px 0 0; font-size: 12px; color: var(--text-3); }
 
-  .review-split { display: grid; grid-template-columns: 450px 1fr; gap: 16px; align-items: start; }
-  .gates-row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 10px 0 12px; }
-  .gate-chip {
-    padding: 7px 8px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border);
-    font-size: 10.5px; color: var(--text-3); display: flex; flex-direction: column; gap: 2px;
+  .sr-shell {
+    display: grid; grid-template-columns: 228px minmax(0, 1fr) 288px; gap: 12px;
+    align-items: stretch; min-height: calc(100vh - 88px);
   }
-  .gate-chip b { font-size: 11.5px; color: var(--text); font-variant-numeric: tabular-nums; }
-  .gate-chip.ok { border-color: rgba(16, 185, 129, 0.32); background: var(--green-soft); }
+  .sr-shell.queue-collapsed { grid-template-columns: 0px minmax(0, 1fr) 288px; gap: 0 12px; }
+  .sr-shell.queue-collapsed .sr-queue { opacity: 0; pointer-events: none; overflow: hidden; border: none; padding: 0; }
+
+  /* Left Shot Queue Rail */
+  .sr-queue {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    display: flex; flex-direction: column; overflow: hidden; max-height: calc(100vh - 88px);
+    transition: opacity 0.16s;
+  }
+  .sr-q-head { padding: 11px 11px 9px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+  .sr-q-title-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .sr-q-title { font-size: 12.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+  .sr-ftabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; background: var(--surface-2); padding: 3px; border-radius: 8px; border: 1px solid var(--border); }
+  .sr-ftab {
+    border: none; background: transparent; color: var(--text-3); font-size: 11px; font-weight: 500;
+    padding: 4px 2px; border-radius: 6px; cursor: pointer; font-family: inherit; transition: all 0.12s; white-space: nowrap;
+  }
+  .sr-ftab:hover { color: var(--text); }
+  .sr-ftab.active { background: var(--surface-3); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .sr-q-search {
+    width: 100%; background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 7px; padding: 5px 8px; font-size: 11.5px; outline: none; font-family: inherit;
+  }
+  .sr-q-search:focus { border-color: var(--accent); }
+  .sr-q-batch-tag {
+    display: none; align-items: center; justify-content: space-between; gap: 6px;
+    background: var(--accent-soft); color: var(--accent-2); border-radius: 6px; padding: 4px 7px; font-size: 11px; font-weight: 500;
+  }
+  .sr-q-batch-tag.show { display: flex; }
+  .sr-q-list { flex: 1; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+  .sr-q-card {
+    padding: 8px 9px; border-radius: 8px; border: 1px solid transparent; background: transparent;
+    cursor: pointer; transition: all 0.12s; display: flex; flex-direction: column; gap: 4px;
+  }
+  .sr-q-card:hover { background: var(--surface-2); border-color: var(--border); }
+  .sr-q-card.active {
+    background: var(--accent-soft); border-color: rgba(99, 102, 241, 0.45);
+    box-shadow: inset 2.5px 0 0 var(--accent);
+  }
+  .sr-q-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .sr-q-id { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sr-q-score { font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+  .sr-q-name { font-size: 11.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sr-q-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10px; color: var(--text-3); }
+
+  /* Center Cinema Stage */
+  .sr-stage {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    display: flex; flex-direction: column; overflow: hidden; min-width: 0; max-height: calc(100vh - 88px);
+  }
+  .sr-stage-top {
+    padding: 9px 13px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .sr-shot-meta { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+  .sr-shot-title { font-size: 13px; font-weight: 700; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sr-mode-seg {
+    display: inline-flex; gap: 2px; background: var(--surface-2); padding: 2.5px;
+    border-radius: 8px; border: 1px solid var(--border); flex-shrink: 0;
+  }
+  .sr-mode-btn {
+    border: none; background: transparent; color: var(--text-2); font-size: 11px; font-weight: 500;
+    padding: 4px 9px; border-radius: 6px; cursor: pointer; font-family: inherit; white-space: nowrap; transition: all 0.12s;
+  }
+  .sr-mode-btn:hover { color: var(--text); }
+  .sr-mode-btn.active { background: var(--accent); color: #fff; font-weight: 600; }
+
+  /* Pure Cinema Canvas + Interactive Wipe Comparator */
+  .sr-canvas-wrap {
+    flex: 1; min-height: 240px; background: #050507; position: relative;
+    display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 10px;
+  }
+  .sr-viewport {
+    position: relative; width: 100%; max-height: 100%; aspect-ratio: 16 / 9;
+    background: #000; border-radius: 9px; overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.08); box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+    user-select: none;
+  }
+  .sr-viewport.mode-hud { aspect-ratio: auto; height: 100%; max-width: 100%; display: flex; align-items: center; justify-content: center; }
+  .sr-viewport.mode-dual {
+    aspect-ratio: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    background: transparent; border: none; box-shadow: none; padding: 0;
+  }
+  .sr-vid-pane {
+    position: relative; width: 100%; height: 100%; background: #000; border-radius: 8px; overflow: hidden;
+  }
+  .sr-viewport.mode-dual .sr-vid-pane { aspect-ratio: 16 / 9; border: 1px solid rgba(255, 255, 255, 0.1); }
+  .sr-viewport video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+  .sr-viewport.mode-wipe .sr-vid-base { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .sr-viewport.mode-wipe .sr-vid-cmp {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    clip-path: inset(0 calc(100% - var(--wipe, 50%)) 0 0);
+    pointer-events: none;
+  }
+  .sr-viewport.mode-single .sr-vid-cmp,
+  .sr-viewport.mode-single .sr-wipe-handle,
+  .sr-viewport.mode-single .sr-lbl-left,
+  .sr-viewport.mode-single .sr-lbl-right,
+  .sr-viewport.mode-hud .sr-vid-cmp,
+  .sr-viewport.mode-hud .sr-wipe-handle,
+  .sr-viewport.mode-hud .sr-lbl-left,
+  .sr-viewport.mode-hud .sr-lbl-right,
+  .sr-viewport.mode-dual .sr-wipe-handle { display: none !important; }
+  .sr-viewport.mode-dual .sr-vid-base,
+  .sr-viewport.mode-dual .sr-vid-cmp { position: relative; clip-path: none !important; pointer-events: auto; }
+
+  .sr-corner-lbl {
+    position: absolute; top: 9px; z-index: 6; font-size: 10.5px; font-weight: 600;
+    padding: 3px 8px; border-radius: 6px; background: rgba(9, 9, 11, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.14); color: #F4F4F5; backdrop-filter: blur(8px);
+    pointer-events: none; letter-spacing: 0.01em;
+  }
+  .sr-lbl-left { left: 10px; }
+  .sr-lbl-right { right: 10px; }
+
+  .sr-wipe-handle {
+    position: absolute; top: 0; bottom: 0; left: var(--wipe, 50%); width: 28px; margin-left: -14px;
+    z-index: 8; cursor: ew-resize; display: flex; align-items: center; justify-content: center;
+  }
+  .sr-wipe-handle::before {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px;
+    background: rgba(255, 255, 255, 0.9); box-shadow: 0 0 12px rgba(99, 102, 241, 0.9);
+  }
+  .sr-wipe-knob {
+    width: 28px; height: 28px; border-radius: 50%; background: rgba(15, 15, 20, 0.88);
+    border: 1.5px solid rgba(255, 255, 255, 0.85); color: #fff; font-size: 10px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+    letter-spacing: -1px;
+  }
+
+  .sr-empty-stage {
+    position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center;
+    gap: 8px; color: var(--text-3); font-size: 12.5px; text-align: center; padding: 20px; z-index: 9; background: #050507;
+  }
+  .sr-empty-stage.show { display: flex; }
+
+  /* Pro Frame-Step Transport Bar */
+  .sr-transport {
+    padding: 8px 13px; border-top: 1px solid var(--border); background: var(--surface-2);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .sr-tbtn {
+    height: 26px; min-width: 26px; padding: 0 7px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    font-size: 11px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    gap: 4px; font-family: inherit; transition: all 0.12s; white-space: nowrap;
+  }
+  .sr-tbtn:hover { background: var(--surface-3); border-color: var(--border-strong); }
+  .sr-scrub { flex: 1; accent-color: var(--accent); cursor: pointer; height: 4px; }
+  .sr-tc {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; color: var(--text-2);
+    font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 118px; text-align: right;
+  }
+
+  /* Channel Strip + Decision Dock */
+  .sr-ch-bar {
+    padding: 7px 13px; border-top: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .sr-ch-group { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .sr-ch-lbl { font-size: 11px; color: var(--text-3); margin-right: 4px; white-space: nowrap; }
+  .sr-ch-pill {
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2);
+    border-radius: 6px; padding: 3.5px 9px; font-size: 11px; font-weight: 500;
+    cursor: pointer; font-family: inherit; transition: all 0.12s; white-space: nowrap;
+  }
+  .sr-ch-pill:hover { color: var(--text); border-color: var(--border-strong); }
+  .sr-ch-pill.active { background: var(--accent-soft); border-color: rgba(99, 102, 241, 0.55); color: var(--accent-2); font-weight: 600; }
+
+  .sr-dock {
+    padding: 8px 12px; border-top: 1px solid var(--border); background: var(--surface);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .sr-dock-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .sr-dock-grp { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+
+  /* Right DaVinci QA Inspector */
+  .sr-inspector {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    display: flex; flex-direction: column; overflow-y: auto; max-height: calc(100vh - 88px);
+  }
+  .sr-sec { padding: 12px 13px; border-bottom: 1px solid var(--border); }
+  .sr-sec:last-child { border-bottom: none; }
+  .sr-sec-title {
+    font-size: 10.5px; font-weight: 700; color: var(--text-3); text-transform: uppercase;
+    letter-spacing: 0.06em; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .sr-hero-score { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .sr-score-num { font-size: 28px; font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1; }
+  .sr-score-num small { font-size: 12px; font-weight: 500; color: var(--text-3); margin-left: 2px; }
+  .sr-spec-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .sr-spec {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px;
+    padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  }
+  .sr-spec span { font-size: 10px; color: var(--text-3); }
+  .sr-spec b { font-size: 11.5px; color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+  .gates-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .gate-chip {
+    padding: 7px 9px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border);
+    font-size: 10.5px; color: var(--text-3); display: flex; flex-direction: column; gap: 3px;
+  }
+  .gate-chip-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .gate-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
+  .gate-chip b { font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums; }
+  .gate-chip.ok { border-color: rgba(16, 185, 129, 0.28); background: var(--green-soft); }
+  .gate-chip.ok .gate-dot { background: var(--green); }
   .gate-chip.ok b { color: var(--green); }
-  .gate-chip.fail { border-color: rgba(239, 68, 68, 0.35); background: var(--red-soft); }
+  .gate-chip.fail { border-color: rgba(239, 68, 68, 0.32); background: var(--red-soft); }
+  .gate-chip.fail .gate-dot { background: var(--red); }
   .gate-chip.fail b { color: var(--red); }
 
-  .revise-box {
-    display: flex; gap: 8px; margin-bottom: 12px;
-    background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; padding: 5px 5px 5px 11px;
+  .sr-critic-txt { font-size: 12px; color: var(--text-2); line-height: 1.58; }
+  .sr-fix-box {
+    margin-top: 8px; padding: 7px 9px; border-radius: 7px;
+    background: var(--amber-soft); border: 1px solid rgba(245, 158, 11, 0.25);
+    font-size: 11.5px; color: var(--amber); line-height: 1.5;
   }
-  .revise-box input { flex: 1; border: none; background: transparent; color: var(--text); font-size: 12.5px; outline: none; font-family: inherit; }
+  .sr-revise-area {
+    width: 100%; min-height: 64px; resize: vertical; background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 9px;
+    color: var(--text); font-size: 12px; line-height: 1.45; outline: none; font-family: inherit;
+    margin-bottom: 8px;
+  }
+  .sr-revise-area:focus { border-color: var(--accent); }
 
-  .queue-list {
-    max-height: 250px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px;
-    background: var(--surface-2);
-  }
-  .q-row {
-    display: flex; justify-content: space-between; align-items: center; gap: 8px;
-    padding: 9px 12px; border-bottom: 1px solid var(--border); cursor: pointer; font-size: 12px;
-    transition: background 0.12s;
-  }
-  .q-row:last-child { border-bottom: none; }
-  .q-row:hover { background: var(--surface-3); }
-  .q-row.active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
-
-  .pill { font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 99px; background: var(--surface-3); color: var(--text-2); }
+  .pill { font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 99px; background: var(--surface-3); color: var(--text-2); white-space: nowrap; }
 
   /* ==================== VIEW 3: ASSET MARKETPLACE ==================== */
   .pack-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
@@ -503,11 +703,11 @@ STUDIO_HTML = r"""<!DOCTYPE html>
   }
 
   @media (max-width: 1180px) {
-    .studio-split, .review-split { grid-template-columns: 1fr; }
+    .studio-split, .sr-shell, .sr-shell.queue-collapsed { grid-template-columns: 1fr; max-height: none; }
+    .sr-queue, .sr-stage, .sr-inspector { max-height: none; }
     .agent-rail { grid-template-columns: repeat(3, 1fr); }
     .hw-grid, .pack-grid { grid-template-columns: repeat(2, 1fr); }
     .metrics-bar { grid-template-columns: repeat(3, 1fr); }
-    .gates-row { grid-template-columns: repeat(3, 1fr); }
   }
 </style>
 </head>
@@ -655,65 +855,145 @@ STUDIO_HTML = r"""<!DOCTYPE html>
         </div>
       </section>
 
-      <!-- ==================== 2. SCREENING ROOM ==================== -->
+      <!-- ==================== 2. SCREENING ROOM (3-PANE CINEMA WORKSTATION) ==================== -->
       <section id="view-review" class="view">
-        <div class="view-bar">
-          <div>
-            <h2>审片室</h2>
-            <p>快捷键 A 通过 · R 驳回 · ← / → 切条，或直接输入修订意见让 Agent 3 定向重渲。</p>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <span id="revCounter" class="pill" style="background:var(--accent-soft);color:var(--accent-2);">0 / 0</span>
-            <button class="btn btn-sm" onclick="stepRev(-1)">上一条 [←]</button>
-            <button class="btn btn-sm" onclick="stepRev(1)">下一条 [→]</button>
-            <select id="revFilter" class="inp" style="width:185px;" onchange="loadReview()">
-              <option value="NEEDS_REVIEW" selected>待审队列（与角标一致）</option>
-              <option value="ALL">全部样本（待审优先）</option>
-              <option value="AUTO_QA_PASS">仅待人工终审</option>
-              <option value="APPROVED">已通过交付</option>
-              <option value="AUTO_QA_FAIL">机检未通过</option>
-              <option value="PENDING">待执行 (PENDING)</option>
-              <option value="REJECTED_HUMAN">人工已驳回</option>
-            </select>
-            <button class="btn btn-sm" onclick="loadReview()"><span data-ic="refresh"></span>刷新</button>
-          </div>
-        </div>
-
-        <div class="review-split">
-          <div class="panel">
-            <div class="cinema-box">
-              <video id="revVideo" controls autoplay loop muted playsinline preload="auto"></video>
-            </div>
-            <div class="seg-bar" id="revChannels"></div>
-          </div>
-
-          <div class="panel">
-            <div id="revHeader" style="font-size:14.5px;font-weight:700;margin-bottom:2px;"></div>
-            <div id="revSub" style="font-size:12px;color:var(--text-3);margin-bottom:8px;"></div>
-            <div class="gates-row" id="revGates"></div>
-            <div class="critic-strip" id="revCritic" style="margin-top:0;margin-bottom:12px;"></div>
-
-            <div class="revise-box">
-              <input id="reviseNote" placeholder="输入具体修订意见（如：相机后退 0.6 米、换暖调日落光），交由 Agent 3 定向重写重渲..." />
-              <button class="btn btn-primary btn-sm" onclick="submitRevision()"><span data-ic="sparkles"></span>AI 定向重改</button>
-            </div>
-
-            <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
-              <button class="btn btn-success btn-sm" onclick="decide('APPROVED')"><span data-ic="check"></span>通过 [A]</button>
-              <select id="rejReason" class="inp" style="width:138px;padding:5px 8px;font-size:11.5px;">
-                <option value="穿模/悬空">穿模 / 悬空</option>
-                <option value="运镜穿墙/遮挡">运镜遮挡</option>
-                <option value="物理运动不自然">运动不自然</option>
-                <option value="光影质感未达标">光影未达标</option>
+        <div class="sr-shell" id="srShell">
+          <!-- Left Rail: Shot Queue -->
+          <div class="sr-queue">
+            <div class="sr-q-head">
+              <div class="sr-q-title-row">
+                <span class="sr-q-title"><span data-ic="film"></span>审片队列</span>
+                <div style="display:flex;align-items:center;gap:5px;">
+                  <span id="revCounter" class="pill" style="background:var(--accent-soft);color:var(--accent-2);">0 / 0</span>
+                  <button class="sr-tbtn" onclick="loadReview(false, true)" title="刷新队列"><span data-ic="refresh"></span></button>
+                </div>
+              </div>
+              <div class="sr-ftabs" id="revFilterTabs">
+                <button class="sr-ftab" data-f="NEEDS_REVIEW" onclick="setRevFilter('NEEDS_REVIEW')">待审</button>
+                <button class="sr-ftab active" data-f="ALL" onclick="setRevFilter('ALL')">全部</button>
+                <button class="sr-ftab" data-f="APPROVED" onclick="setRevFilter('APPROVED')">已通过</button>
+                <button class="sr-ftab" data-f="AUTO_QA_FAIL" onclick="setRevFilter('AUTO_QA_FAIL')">未过</button>
+              </div>
+              <select id="revFilter" style="display:none;" onchange="loadReview(false, true)">
+                <option value="NEEDS_REVIEW">待审队列</option>
+                <option value="ALL" selected>全部样本</option>
+                <option value="AUTO_QA_PASS">仅待人工终审</option>
+                <option value="APPROVED">已通过交付</option>
+                <option value="AUTO_QA_FAIL">机检未通过</option>
+                <option value="PENDING">待执行</option>
+                <option value="REJECTED_HUMAN">人工已驳回</option>
               </select>
-              <button class="btn btn-danger btn-sm" onclick="decide('REJECTED_HUMAN')"><span data-ic="x"></span>驳回 [R]</button>
-              <button class="btn btn-primary btn-sm" id="btnAutoHeal" onclick="runOrHealJob()"><span data-ic="sparkles"></span>自动修复</button>
-              <button class="btn btn-sm" onclick="openJobFile(revCur,'ai_scene_code.py')"><span data-ic="code"></span>源码</button>
-              <button class="btn btn-sm" onclick="openJobFile(revCur,'description.json')"><span data-ic="tag"></span>标注</button>
-              <button class="btn btn-sm btn-danger" onclick="deleteCurrentReviewJob()"><span data-ic="trash"></span>删除</button>
+              <input id="revSearch" class="sr-q-search" placeholder="筛选样本 ID / 标题..." oninput="renderRevQueue()" />
+              <div class="sr-q-batch-tag" id="revBatchTag">
+                <span id="revBatchTagTxt" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+                <button style="border:none;background:transparent;color:inherit;cursor:pointer;font-weight:700;" onclick="clearRevBatch()">×</button>
+              </div>
+            </div>
+            <div class="sr-q-list" id="revList"></div>
+          </div>
+
+          <!-- Center Stage: Cinema Viewport + Wipe/Dual Comparator + Transport + Decision Dock -->
+          <div class="sr-stage">
+            <div class="sr-stage-top">
+              <div class="sr-shot-meta">
+                <button class="sr-tbtn" id="btnToggleQueue" onclick="toggleSrQueue()" title="收起/展开左侧样本队列">影院模式</button>
+                <span class="sr-shot-title" id="revHeader">加载样本中...</span>
+              </div>
+              <div class="sr-mode-seg" id="revModeSeg">
+                <button class="sr-mode-btn active" data-m="wipe" onclick="setRevViewMode('wipe')">卷帘对比</button>
+                <button class="sr-mode-btn" data-m="single" onclick="setRevViewMode('single')">单画幅</button>
+                <button class="sr-mode-btn" data-m="dual" onclick="setRevViewMode('dual')">双屏同步</button>
+              </div>
             </div>
 
-            <div class="queue-list" id="revList"></div>
+            <div class="sr-canvas-wrap">
+              <div class="sr-viewport mode-wipe" id="revViewport" style="--wipe:50%;">
+                <div class="sr-vid-pane sr-vid-base">
+                  <span class="sr-corner-lbl sr-lbl-right" id="revLblBase">Target 成片</span>
+                  <video id="revVideo" autoplay loop muted playsinline preload="auto"></video>
+                </div>
+                <div class="sr-vid-pane sr-vid-cmp">
+                  <span class="sr-corner-lbl sr-lbl-left" id="revLblCmp">白模 LOD2</span>
+                  <video id="revVideoCmp" autoplay loop muted playsinline preload="auto"></video>
+                </div>
+                <div class="sr-wipe-handle" id="revWipeHandle" title="左右拖动对比 2px 几何重合度">
+                  <div class="sr-wipe-knob">◀▶</div>
+                </div>
+              </div>
+              <div class="sr-empty-stage" id="revEmptyStage">
+                <div style="font-size:14px;font-weight:600;color:var(--text);">当前筛选下暂无可播放视频</div>
+                <div>可切换左侧「全部」查看历史成片，或点击下方「自动修复」重新生成。</div>
+              </div>
+            </div>
+
+            <div class="sr-transport">
+              <button class="sr-tbtn" id="revPlayBtn" onclick="toggleRevPlay()" title="播放/暂停 [Space]">暂停</button>
+              <button class="sr-tbtn" onclick="stepRevFrame(-1)" title="后退 1 帧 [ [ ]">-1f</button>
+              <button class="sr-tbtn" onclick="stepRevFrame(1)" title="前进 1 帧 [ ] ]">+1f</button>
+              <input type="range" id="revScrub" class="sr-scrub" min="0" max="1000" value="0" oninput="scrubRev(this.value)" />
+              <span class="sr-tc" id="revTimecode">F 000 / 048 · 0.00s</span>
+              <button class="sr-tbtn" id="revSpeedBtn" onclick="cycleRevSpeed()" title="切换倍速">1.0×</button>
+            </div>
+
+            <div class="sr-ch-bar">
+              <div class="sr-ch-group" id="revChannels"></div>
+            </div>
+
+            <div class="sr-dock">
+              <div class="sr-dock-row">
+                <div class="sr-dock-grp">
+                  <button class="btn btn-sm" onclick="stepRev(-1)" title="上一条 [←]">← 上条</button>
+                  <button class="btn btn-sm" onclick="stepRev(1)" title="下一条 [→]">下条 →</button>
+                </div>
+                <div class="sr-dock-grp">
+                  <button class="btn btn-success btn-sm" onclick="decide('APPROVED')"><span data-ic="check"></span>通过交付 [A]</button>
+                  <select id="rejReason" class="inp" style="width:106px;padding:4.5px 6px;font-size:11px;">
+                    <option value="穿模/悬空">穿模 / 悬空</option>
+                    <option value="运镜穿墙/遮挡">运镜遮挡</option>
+                    <option value="物理运动不自然">运动不自然</option>
+                    <option value="光影质感未达标">光影未达标</option>
+                  </select>
+                  <button class="btn btn-danger btn-sm" onclick="decide('REJECTED_HUMAN')"><span data-ic="x"></span>驳回 [R]</button>
+                </div>
+              </div>
+              <div class="sr-dock-row">
+                <div class="sr-dock-grp">
+                  <button class="btn btn-sm btn-ghost" id="btnAutoHeal" onclick="runOrHealJob()"><span data-ic="sparkles"></span>自动修复</button>
+                  <button class="btn btn-sm btn-ghost" onclick="openJobFile(revCur,'ai_scene_code.py')"><span data-ic="code"></span>源码</button>
+                  <button class="btn btn-sm btn-ghost" onclick="openJobFile(revCur,'description.json')"><span data-ic="tag"></span>标注</button>
+                  <button class="btn btn-sm btn-ghost" style="color:var(--red);" onclick="deleteCurrentReviewJob()" title="永久删除该样本"><span data-ic="trash"></span>删除</button>
+                </div>
+                <span style="font-size:10.5px;color:var(--text-3);white-space:nowrap;">Space 播停 · [ ] 逐帧 · ← → 切条</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Inspector: Score, Specs, 6-Gate QA Matrix, VLM Critic & AI Targeted Revision -->
+          <div class="sr-inspector">
+            <div class="sr-sec">
+              <div class="sr-sec-title"><span>质检裁决</span><span id="revStatusBadge" class="pill">-</span></div>
+              <div class="sr-hero-score">
+                <div class="sr-score-num" id="revScoreHero">--<small>/ 100</small></div>
+                <div style="font-size:11px;color:var(--text-3);text-align:right;" id="revSubMeta">Gemini 3 VLM</div>
+              </div>
+              <div class="sr-spec-grid" id="revSpecGrid"></div>
+            </div>
+
+            <div class="sr-sec">
+              <div class="sr-sec-title"><span>6 关量化指标 (G1–G6)</span><span id="revGateSummary" style="color:var(--green);"></span></div>
+              <div class="gates-grid" id="revGates"></div>
+            </div>
+
+            <div class="sr-sec">
+              <div class="sr-sec-title"><span>Gemini 3 视觉审片意见</span></div>
+              <div id="revCritic"></div>
+            </div>
+
+            <div class="sr-sec">
+              <div class="sr-sec-title"><span>AI 定向重改（Agent 3）</span></div>
+              <textarea id="reviseNote" class="sr-revise-area" placeholder="输入具体修改意见（如：相机后退 0.6 米、调整桌面台灯光色偏暖、消除背景穿模），一键交由 Agent 3 重写重渲..."></textarea>
+              <button class="btn btn-primary btn-sm" style="width:100%;" onclick="submitRevision()"><span data-ic="sparkles"></span>派发 Agent 3 定向重渲</button>
+            </div>
           </div>
         </div>
       </section>
@@ -938,10 +1218,14 @@ let selectedNodeId = 'local';
 let latestJob = null;
 let prodCh = 'target.mp4';
 let revJobs = [];
+let revVisibleJobs = [];
 let revCur = null;
 let revIdx = 0;
 let revBatchFilter = '';
-let revCh = 'compare_hud_vertical.mp4';
+let revCh = 'target.mp4';
+let revCmpCh = 'clay_lod2.mp4';
+let revViewMode = 'wipe'; // 'wipe' | 'single' | 'dual'
+let revSpeed = 1.0;
 let lastEvKey = '';
 
 function esc(s) { return String(s || '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
@@ -968,9 +1252,11 @@ function switchView(id, btn, keepBatchFilter = false) {
   if (btn) btn.classList.add('active');
   const pv = document.getElementById('prodVideo');
   const rv = document.getElementById('revVideo');
+  const rvc = document.getElementById('revVideoCmp');
   if (pv) { if (id === 'prod' && pv.src) pv.play().catch(()=>{}); else pv.pause(); }
   if (rv) { if (id === 'review' && rv.src) rv.play().catch(()=>{}); else rv.pause(); }
-  if (id === 'review') { if (!keepBatchFilter) revBatchFilter = ''; loadReview(); }
+  if (rvc) { if (id === 'review' && rvc.src && revViewMode !== 'single') rvc.play().catch(()=>{}); else rvc.pause(); }
+  if (id === 'review') { if (!keepBatchFilter) revBatchFilter = ''; loadReview(true, false); }
   if (id === 'assets') loadAssets();
   if (id === 'batches') loadBatchesAndExports();
 }
@@ -1385,110 +1671,341 @@ async function stopNode(nid) {
 
 async function stopMission() { return stopNode(selectedNodeId); }
 
-/* ==================== VIEW 2: SCREENING ROOM ==================== */
-async function loadReview(preferUnreviewed = false) {
-  const st = document.getElementById('revFilter').value;
+/* ==================== VIEW 2: SCREENING ROOM (3-PANE CINEMA WORKSTATION) ==================== */
+const REV_ST_LABEL = {
+  AUTO_QA_PASS: ['待终审', 'background:var(--accent-soft);color:var(--accent-2);'],
+  AUTO_QA_FAIL: ['机检未过', 'background:var(--amber-soft);color:var(--amber);'],
+  APPROVED: ['已通过', 'background:var(--green-soft);color:var(--green);'],
+  REJECTED_HUMAN: ['已驳回', 'background:var(--red-soft);color:var(--red);'],
+  PENDING: ['待执行', 'background:var(--surface-3);color:var(--text-3);'],
+  RUNNING: ['生成中', 'background:var(--accent-soft);color:var(--accent-2);'],
+};
+
+function setRevFilter(f) {
+  const sel = document.getElementById('revFilter');
+  if (sel) sel.value = f;
+  document.querySelectorAll('#revFilterTabs .sr-ftab').forEach(b => b.classList.toggle('active', b.dataset.f === f));
+  loadReview(false, true);
+}
+
+function clearRevBatch() {
+  revBatchFilter = '';
+  loadReview(false, true);
+}
+
+function toggleSrQueue() {
+  const sh = document.getElementById('srShell');
+  const collapsed = sh.classList.toggle('queue-collapsed');
+  const btn = document.getElementById('btnToggleQueue');
+  if (btn) btn.textContent = collapsed ? '展开队列' : '影院模式';
+}
+
+function setRevViewMode(m) {
+  revViewMode = m;
+  document.querySelectorAll('#revModeSeg .sr-mode-btn').forEach(b => b.classList.toggle('active', b.dataset.m === m));
+  if (revCur) renderRevStageMedia();
+}
+
+async function loadReview(preferUnreviewed = false, explicitFilter = false) {
+  const sel = document.getElementById('revFilter');
+  let st = sel ? sel.value : 'ALL';
+  // On initial entry (non-explicit), prefer NEEDS_REVIEW if available, otherwise fall back cleanly to ALL
+  if (!explicitFilter && !revBatchFilter && preferUnreviewed) {
+    st = 'NEEDS_REVIEW';
+  }
   const bq = revBatchFilter ? `&batch=${encodeURIComponent(revBatchFilter)}` : '';
-  revJobs = await (await fetch(`/api/jobs?status=${encodeURIComponent(st)}${bq}`)).json();
+  let rows = await (await fetch(`/api/jobs?status=${encodeURIComponent(st)}${bq}`)).json();
+  if (!explicitFilter && !rows.length && st === 'NEEDS_REVIEW') {
+    st = 'ALL';
+    rows = await (await fetch(`/api/jobs?status=ALL${bq}`)).json();
+  }
+  if (sel) sel.value = st;
+  document.querySelectorAll('#revFilterTabs .sr-ftab').forEach(b => b.classList.toggle('active', b.dataset.f === st));
+
+  const btag = document.getElementById('revBatchTag');
+  if (btag) {
+    btag.classList.toggle('show', !!revBatchFilter);
+    const bt = document.getElementById('revBatchTagTxt');
+    if (bt) bt.textContent = revBatchFilter ? `批次：${revBatchFilter}` : '';
+  }
+
+  revJobs = rows || [];
+  renderRevQueue(preferUnreviewed);
+}
+
+function renderRevQueue(preferUnreviewed = false) {
+  const q = (document.getElementById('revSearch')?.value || '').trim().toLowerCase();
+  revVisibleJobs = revJobs.filter(j => {
+    if (!q) return true;
+    const hay = `${j.job_id} ${j.batch_name} ${j.recipe?.title_cn || ''} ${j.recipe?.subject_cn || ''} ${j.archetype || ''}`.toLowerCase();
+    return hay.includes(q);
+  });
+
   const list = document.getElementById('revList');
   const ctr = document.getElementById('revCounter');
-  if (!revJobs.length) {
+  if (!revVisibleJobs.length) {
     if (ctr) ctr.textContent = '0 / 0';
-    list.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-3);">当前筛选下暂无待审样本，可切换右上角筛选查看「已通过交付」或「全部样本」。</div>';
-    document.getElementById('revHeader').textContent = '当前待审队列已清空';
-    document.getElementById('revSub').textContent = '可前往「交付中心」导出客户 ZIP 包，或切回「全部样本」复查历史成片。';
+    list.innerHTML = '<div style="padding:22px 12px;text-align:center;color:var(--text-3);font-size:11.5px;">暂无匹配样本，点上方「全部」查看历史成片。</div>';
+    document.getElementById('revHeader').textContent = '当前筛选队列为空';
+    document.getElementById('revStatusBadge').textContent = '-';
+    document.getElementById('revScoreHero').innerHTML = '--<small>/ 100</small>';
+    document.getElementById('revSpecGrid').innerHTML = '';
     document.getElementById('revGates').innerHTML = '';
-    document.getElementById('revCritic').innerHTML = '';
+    document.getElementById('revGateSummary').textContent = '';
+    document.getElementById('revCritic').innerHTML = '<div class="sr-critic-txt" style="color:var(--text-3);">暂无样本。</div>';
     document.getElementById('revChannels').innerHTML = '';
-    const v = document.getElementById('revVideo');
-    if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
-    revCur = null; return;
+    document.getElementById('revEmptyStage')?.classList.add('show');
+    ['revVideo', 'revVideoCmp'].forEach(id => {
+      const v = document.getElementById(id);
+      if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
+    });
+    revCur = null;
+    return;
   }
-  const stStyle = {
-    AUTO_QA_PASS: 'background:var(--accent-soft);color:var(--accent-2);',
-    AUTO_QA_FAIL: 'background:var(--amber-soft);color:var(--amber);',
-    APPROVED: 'background:var(--green-soft);color:var(--green);',
-    REJECTED_HUMAN: 'background:var(--red-soft);color:var(--red);',
-  };
-  list.innerHTML = revJobs.map((j, i) => {
+
+  list.innerHTML = revVisibleJobs.map((j, i) => {
     const vs = j.qa_report?.vlm_critic?.visual_score;
-    return `<div class="q-row ${revCur&&revCur.job_id===j.job_id?'active':''}" onclick="selectRev(${i})">
-      <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b>${esc(j.job_id)}</b> <span style="color:var(--text-3);">· ${esc(j.recipe.title_cn || j.archetype)}</span></div>
-      <div style="display:flex;gap:7px;align-items:center;flex-shrink:0;">
-        ${vs!==undefined ? `<span style="font-weight:700;color:${vs>=72?'var(--green)':'var(--amber)'};">${vs}分</span>` : ''}
-        <span class="pill" style="${stStyle[j.status] || ''}">${j.status}</span>
+    const [lbl, sty] = REV_ST_LABEL[j.status] || [j.status, ''];
+    const r = j.recipe || {};
+    return `<div class="sr-q-card ${revCur && revCur.job_id === j.job_id ? 'active' : ''}" onclick="selectRev(${i})">
+      <div class="sr-q-top">
+        <span class="sr-q-id" title="${esc(j.job_id)}">${esc(j.job_id)}</span>
+        ${vs !== undefined ? `<span class="sr-q-score" style="color:${vs >= 72 ? 'var(--green)' : 'var(--amber)'};">${vs}分</span>` : ''}
+      </div>
+      <div class="sr-q-name" title="${esc(r.title_cn || j.archetype)}">${esc(r.title_cn || r.subject_cn || j.archetype)}</div>
+      <div class="sr-q-foot">
+        <span>${r.height || 720}p · ${r.frames || 48}f</span>
+        <span class="pill" style="font-size:9.5px;padding:1px 6px;${sty}">${lbl}</span>
       </div>
     </div>`;
   }).join('');
 
   let nextIdx = 0;
   if (preferUnreviewed) {
-    const unrev = revJobs.findIndex(j => j.status === 'AUTO_QA_PASS' || j.status === 'AUTO_QA_FAIL');
+    const unrev = revVisibleJobs.findIndex(j => j.status === 'AUTO_QA_PASS' || j.status === 'AUTO_QA_FAIL');
     nextIdx = unrev >= 0 ? unrev : 0;
   } else if (revCur) {
-    const keep = revJobs.findIndex(j => j.job_id === revCur.job_id);
+    const keep = revVisibleJobs.findIndex(j => j.job_id === revCur.job_id);
     if (keep >= 0) nextIdx = keep;
   }
   selectRev(nextIdx);
 }
 
 function stepRev(delta) {
-  if (!revJobs.length) return;
-  selectRev((revIdx + delta + revJobs.length) % revJobs.length);
+  if (!revVisibleJobs.length) return;
+  selectRev((revIdx + delta + revVisibleJobs.length) % revVisibleJobs.length);
 }
 
 function selectRev(i) {
-  if (!revJobs[i]) return;
+  if (!revVisibleJobs[i]) return;
   revIdx = i;
-  revCur = revJobs[i];
+  revCur = revVisibleJobs[i];
   const ctr = document.getElementById('revCounter');
-  if (ctr) ctr.textContent = `第 ${i + 1} / ${revJobs.length} 条`;
-  document.querySelectorAll('#revList .q-row').forEach((el, idx) => el.classList.toggle('active', idx === i));
-  const rowEl = document.querySelectorAll('#revList .q-row')[i];
+  if (ctr) ctr.textContent = `${i + 1} / ${revVisibleJobs.length}`;
+  document.querySelectorAll('#revList .sr-q-card').forEach((el, idx) => el.classList.toggle('active', idx === i));
+  const rowEl = document.querySelectorAll('#revList .sr-q-card')[i];
   if (rowEl) rowEl.scrollIntoView({block: 'nearest'});
 
-  const r = revCur.recipe, g = revCur.qa_report?.gates || {};
-  document.getElementById('revHeader').textContent = `${revCur.job_id} · ${r.title_cn || r.subject_cn}`;
-  document.getElementById('revSub').textContent = `${r.width}×${r.height} @ ${r.fps}fps (${r.frames} 帧) ｜ ${r.camera_mode} ｜ 耗时 ${revCur.render_sec}s`;
+  const r = revCur.recipe || {}, g = revCur.qa_report?.gates || {};
+  document.getElementById('revHeader').textContent = `${revCur.job_id} · ${r.title_cn || r.subject_cn || revCur.archetype}`;
 
-  const gates = [
-    ['G1 CFR', g.G1_cfr_and_res?.pass, '恒定帧率'],
-    ['G2 同步', g.G2_time_sync?.pass, `ΔF=${g.G2_time_sync?.delta_frames ?? '-'}`],
-    ['G3 边缘', g.G3_boundary_alignment?.pass, `${((g.G3_boundary_alignment?.recall_2px||0)*100).toFixed(1)}%`],
-    ['G4 运动', g.G4_motion_non_static?.pass, `${g.G4_motion_non_static?.motion_energy ?? '-'}`],
-    ['G5 去重', g.G5_visual_dedup?.pass, `${((g.G5_visual_dedup?.max_similarity||0)*100).toFixed(0)}%`],
-    ['G6 4D轨', g.G6_blend_and_gt_complete?.pass, `${g.G6_blend_and_gt_complete?.max_cam_deg_per_sec ?? '-'}°/s`],
-  ];
-  document.getElementById('revGates').innerHTML = gates.map(([n, ok, d]) =>
-    `<div class="gate-chip ${ok===true?'ok':(ok===false?'fail':'')}"><span>${n}</span><b>${d}</b></div>`
-  ).join('');
+  const [stLbl, stSty] = REV_ST_LABEL[revCur.status] || [revCur.status, ''];
+  const sb = document.getElementById('revStatusBadge');
+  sb.textContent = stLbl;
+  sb.style.cssText = stSty;
 
   const vlm = revCur.qa_report?.vlm_critic;
-  document.getElementById('revCritic').innerHTML = vlm
-    ? `<div class="critic-head"><b>Gemini 3 视觉审片意见</b><span class="score-big ${vlm.visual_score>=72?'hi':'lo'}">${vlm.visual_score} / 100</span></div>
-       <div style="font-size:12px;color:var(--text-2);line-height:1.55;">${esc(vlm.visual_summary_cn)}</div>
-       ${vlm.actionable_code_fix && vlm.actionable_code_fix !== '无' ? `<div style="font-size:11.5px;color:var(--amber);margin-top:5px;">建议修复：${esc(vlm.actionable_code_fix)}</div>` : ''}`
-    : `<div style="font-size:12px;color:var(--text-3);">该样本为基础量化质检样本，无 VLM 点评记录。</div>`;
-
-  const avail = revCur.available_videos || [];
-  if (!avail.length) {
-    document.getElementById('revChannels').innerHTML = '<div style="padding:6px 10px;font-size:11.5px;color:var(--text-3);">暂无视频文件，点击「自动修复」可启动 6-Agent 重新生成。</div>';
-    const v = document.getElementById('revVideo');
-    v.pause(); v.removeAttribute('src'); v.load();
-    return;
+  const hero = document.getElementById('revScoreHero');
+  if (vlm && vlm.visual_score !== undefined) {
+    hero.style.color = vlm.visual_score >= 72 ? 'var(--green)' : 'var(--amber)';
+    hero.innerHTML = `${vlm.visual_score}<small>/ 100</small>`;
+    document.getElementById('revSubMeta').textContent = `穿模:${vlm.clipping_or_floating ? '检出' : '无'} · 遮挡:${vlm.camera_blocked ? '检出' : '无'}`;
+  } else {
+    hero.style.color = 'var(--text-2)';
+    hero.innerHTML = `--<small>/ 100</small>`;
+    document.getElementById('revSubMeta').textContent = '基础量化质检';
   }
-  if (!avail.includes(revCh)) revCh = avail[0] || 'compare_hud_vertical.mp4';
-  document.getElementById('revChannels').innerHTML = avail.map(fn =>
-    `<button class="seg-btn ${fn===revCh?'active':''}" onclick="revCh='${fn}';playRev()">${CH_NAMES[fn]||fn}</button>`
+
+  document.getElementById('revSpecGrid').innerHTML = [
+    ['分辨率', `${r.width || 1280}×${r.height || 720}`],
+    ['帧率 / 帧数', `${r.fps || 24}fps · ${r.frames || 48}帧`],
+    ['运镜模式', r.camera_mode || '-'],
+    ['渲染耗时', `${revCur.render_sec || 0}s`],
+  ].map(([k, v]) => `<div class="sr-spec"><span>${k}</span><b title="${esc(v)}">${esc(v)}</b></div>`).join('');
+
+  const gates = [
+    ['G1 恒定帧率', g.G1_cfr_and_res?.pass, 'CFR 锁定'],
+    ['G2 时间同步', g.G2_time_sync?.pass, `ΔF = ${g.G2_time_sync?.delta_frames ?? '-'}`],
+    ['G3 2px边缘', g.G3_boundary_alignment?.pass, `${((g.G3_boundary_alignment?.recall_2px || 0) * 100).toFixed(1)}%`],
+    ['G4 运动能量', g.G4_motion_non_static?.pass, `${g.G4_motion_non_static?.motion_energy ?? '-'}`],
+    ['G5 视觉去重', g.G5_visual_dedup?.pass, `${((g.G5_visual_dedup?.max_similarity || 0) * 100).toFixed(0)}%`],
+    ['G6 4D 轨迹', g.G6_blend_and_gt_complete?.pass, `${g.G6_blend_and_gt_complete?.max_cam_deg_per_sec ?? '-'}°/s`],
+  ];
+  const passCnt = gates.filter(x => x[1] === true).length;
+  document.getElementById('revGateSummary').textContent = `${passCnt} / 6 通过`;
+  document.getElementById('revGateSummary').style.color = passCnt === 6 ? 'var(--green)' : 'var(--amber)';
+  document.getElementById('revGates').innerHTML = gates.map(([n, ok, d]) =>
+    `<div class="gate-chip ${ok === true ? 'ok' : (ok === false ? 'fail' : '')}">
+      <div class="gate-chip-top"><span>${n}</span><span class="gate-dot"></span></div>
+      <b>${d}</b>
+    </div>`
   ).join('');
-  playRev();
+
+  document.getElementById('revCritic').innerHTML = vlm
+    ? `<div class="sr-critic-txt">${esc(vlm.visual_summary_cn)}</div>
+       ${vlm.actionable_code_fix && vlm.actionable_code_fix !== '无' ? `<div class="sr-fix-box"><b>建议修复：</b>${esc(vlm.actionable_code_fix)}</div>` : ''}`
+    : `<div class="sr-critic-txt" style="color:var(--text-3);">该样本为基础量化质检样本，无 VLM 点评记录。</div>`;
+
+  renderRevStageMedia();
 }
 
-function playRev() {
-  if (!revCur) return;
-  const v = document.getElementById('revVideo');
-  v.src = `/video/${encodeURIComponent(revCur.batch_name)}/${encodeURIComponent(revCur.job_id)}/${encodeURIComponent(revCh)}?t=${Date.now()}`;
-  v.play().catch(()=>{});
+function renderRevStageMedia() {
+  const empty = document.getElementById('revEmptyStage');
+  const vp = document.getElementById('revViewport');
+  const avail = revCur?.available_videos || [];
+  if (!avail.length) {
+    empty?.classList.add('show');
+    document.getElementById('revChannels').innerHTML = '<span class="sr-ch-lbl">暂无渲染视频，可点下方「自动修复」重新生成</span>';
+    ['revVideo', 'revVideoCmp'].forEach(id => {
+      const v = document.getElementById(id);
+      if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
+    });
+    return;
+  }
+  empty?.classList.remove('show');
+
+  // If wipe/dual selected but we don't have >=2 matching 16:9 channels, degrade cleanly to single
+  const cmpCandidates = ['clay_lod2.mp4', 'aux_depth.mp4', 'aux_normal.mp4', 'clay_lod0_box.mp4'].filter(f => avail.includes(f));
+  const canCompare = avail.includes('target.mp4') && cmpCandidates.length > 0;
+  const effMode = (revViewMode !== 'single' && canCompare) ? revViewMode : 'single';
+  if (!cmpCandidates.includes(revCmpCh) && cmpCandidates.length) revCmpCh = cmpCandidates[0];
+  if (!avail.includes(revCh)) revCh = avail.includes('target.mp4') ? 'target.mp4' : avail[0];
+
+  const isHud = effMode === 'single' && revCh === 'compare_hud_vertical.mp4';
+  vp.className = `sr-viewport mode-${isHud ? 'hud' : effMode}`;
+
+  // Render channel pills contextually
+  const chBox = document.getElementById('revChannels');
+  if (effMode === 'single') {
+    chBox.innerHTML = '<span class="sr-ch-lbl">当前通道</span>' + avail.map(fn =>
+      `<button class="sr-ch-pill ${fn === revCh ? 'active' : ''}" onclick="revCh='${fn}';renderRevStageMedia()">${CH_NAMES[fn] || fn}</button>`
+    ).join('');
+  } else {
+    chBox.innerHTML = '<span class="sr-ch-lbl">对比图层 (基准：Target 成片)</span>' + cmpCandidates.map(fn =>
+      `<button class="sr-ch-pill ${fn === revCmpCh ? 'active' : ''}" onclick="revCmpCh='${fn}';renderRevStageMedia()">${CH_NAMES[fn] || fn}</button>`
+    ).join('');
+  }
+
+  const baseFile = effMode === 'single' ? revCh : 'target.mp4';
+  document.getElementById('revLblBase').textContent = CH_NAMES[baseFile] || baseFile;
+  document.getElementById('revLblCmp').textContent = CH_NAMES[revCmpCh] || revCmpCh;
+
+  const v1 = document.getElementById('revVideo');
+  const v2 = document.getElementById('revVideoCmp');
+  const ts = Date.now();
+  const baseUrl = `/video/${encodeURIComponent(revCur.batch_name)}/${encodeURIComponent(revCur.job_id)}/${encodeURIComponent(baseFile)}?t=${ts}`;
+  v1.src = baseUrl;
+  v1.playbackRate = revSpeed;
+
+  if (effMode !== 'single') {
+    const cmpUrl = `/video/${encodeURIComponent(revCur.batch_name)}/${encodeURIComponent(revCur.job_id)}/${encodeURIComponent(revCmpCh)}?t=${ts}`;
+    v2.src = cmpUrl;
+    v2.playbackRate = revSpeed;
+    v1.play().catch(()=>{});
+    v2.play().catch(()=>{});
+  } else {
+    v2.pause(); v2.removeAttribute('src'); v2.load();
+    v1.play().catch(()=>{});
+  }
+  document.getElementById('revPlayBtn').textContent = '暂停';
+}
+
+function toggleRevPlay() {
+  const v1 = document.getElementById('revVideo');
+  const v2 = document.getElementById('revVideoCmp');
+  if (!v1 || !v1.src) return;
+  if (v1.paused) {
+    v1.play().catch(()=>{});
+    if (v2 && v2.src && revViewMode !== 'single') { v2.currentTime = v1.currentTime; v2.play().catch(()=>{}); }
+    document.getElementById('revPlayBtn').textContent = '暂停';
+  } else {
+    v1.pause();
+    if (v2) v2.pause();
+    document.getElementById('revPlayBtn').textContent = '播放';
+  }
+}
+
+function stepRevFrame(delta) {
+  const v1 = document.getElementById('revVideo');
+  const v2 = document.getElementById('revVideoCmp');
+  if (!v1 || !v1.src) return;
+  const fps = revCur?.recipe?.fps || 24;
+  v1.pause(); if (v2) v2.pause();
+  document.getElementById('revPlayBtn').textContent = '播放';
+  const dur = v1.duration || 2.0;
+  const nextT = Math.max(0, Math.min(dur - 0.001, v1.currentTime + delta / fps));
+  v1.currentTime = nextT;
+  if (v2 && v2.src && revViewMode !== 'single') v2.currentTime = nextT;
+  updateRevTimecode();
+}
+
+function scrubRev(val) {
+  const v1 = document.getElementById('revVideo');
+  const v2 = document.getElementById('revVideoCmp');
+  if (!v1 || !v1.duration) return;
+  const t = (parseFloat(val) / 1000) * v1.duration;
+  v1.currentTime = t;
+  if (v2 && v2.src && revViewMode !== 'single') v2.currentTime = t;
+  updateRevTimecode();
+}
+
+function cycleRevSpeed() {
+  const speeds = [0.5, 1.0, 1.5];
+  revSpeed = speeds[(speeds.indexOf(revSpeed) + 1) % speeds.length];
+  const v1 = document.getElementById('revVideo');
+  const v2 = document.getElementById('revVideoCmp');
+  if (v1) v1.playbackRate = revSpeed;
+  if (v2) v2.playbackRate = revSpeed;
+  document.getElementById('revSpeedBtn').textContent = revSpeed.toFixed(1) + '×';
+}
+
+function updateRevTimecode() {
+  const v1 = document.getElementById('revVideo');
+  const v2 = document.getElementById('revVideoCmp');
+  if (!v1 || !v1.duration) return;
+  const fps = revCur?.recipe?.fps || 24;
+  const totalF = revCur?.recipe?.frames || Math.round(v1.duration * fps);
+  const curF = Math.min(totalF, Math.floor(v1.currentTime * fps) + 1);
+  const scrub = document.getElementById('revScrub');
+  if (scrub) scrub.value = Math.round((v1.currentTime / v1.duration) * 1000);
+  const tc = document.getElementById('revTimecode');
+  if (tc) tc.textContent = `F ${String(curF).padStart(3,'0')} / ${String(totalF).padStart(3,'0')} · ${v1.currentTime.toFixed(2)}s`;
+  // Keep compare layer frame-locked within 40ms
+  if (v2 && v2.src && revViewMode !== 'single' && Math.abs(v2.currentTime - v1.currentTime) > 0.04) {
+    v2.currentTime = v1.currentTime;
+  }
+}
+
+function initWipeController() {
+  const vp = document.getElementById('revViewport');
+  const handle = document.getElementById('revWipeHandle');
+  if (!vp || !handle) return;
+  let dragging = false;
+  const move = (clientX) => {
+    const rect = vp.getBoundingClientRect();
+    const pct = Math.max(4, Math.min(96, ((clientX - rect.left) / rect.width) * 100));
+    vp.style.setProperty('--wipe', pct.toFixed(2) + '%');
+  };
+  handle.addEventListener('pointerdown', e => { dragging = true; handle.setPointerCapture(e.pointerId); move(e.clientX); });
+  handle.addEventListener('pointermove', e => { if (dragging) move(e.clientX); });
+  handle.addEventListener('pointerup', () => { dragging = false; });
+  handle.addEventListener('pointercancel', () => { dragging = false; });
+  vp.addEventListener('pointerdown', e => {
+    if (!vp.classList.contains('mode-wipe') || e.target === handle || handle.contains(e.target)) return;
+    move(e.clientX);
+  });
+  const v1 = document.getElementById('revVideo');
+  if (v1) v1.addEventListener('timeupdate', updateRevTimecode);
 }
 
 async function runOrHealJob() {
@@ -1513,7 +2030,7 @@ async function decide(decision) {
   await fetch('/api/review', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({job_id:curId, decision, reject_reason:reason})});
   toast(decision === 'APPROVED' ? `已通过 ${curId}，自动切下一条` : `已驳回 ${curId}，自动切下一条`);
   revCur = null;
-  await loadReview(true);
+  await loadReview(true, true);
   pollAll();
 }
 
@@ -1547,7 +2064,7 @@ async function deleteCurrentReviewJob() {
     toast(`已删除样本 ${curId}`);
     revCur = null;
     if (latestJob && latestJob.job_id === curId) latestJob = null;
-    await loadReview(true);
+    await loadReview(true, true);
     pollAll();
   } else {
     toast(res.error || '删除失败');
@@ -1557,6 +2074,7 @@ async function deleteCurrentReviewJob() {
 function openBatchInReview(batchName) {
   revBatchFilter = batchName || '';
   document.getElementById('revFilter').value = 'ALL';
+  document.querySelectorAll('#revFilterTabs .sr-ftab').forEach(b => b.classList.toggle('active', b.dataset.f === 'ALL'));
   switchView('review', document.querySelectorAll('.nav-btn')[1], true);
   if (revBatchFilter) toast(`已筛选批次：${revBatchFilter}`);
 }
@@ -1898,9 +2416,13 @@ document.addEventListener('keydown', e => {
   if (e.key === 'r' || e.key === 'R') decide('REJECTED_HUMAN');
   if (e.key === 'ArrowLeft') stepRev(-1);
   if (e.key === 'ArrowRight') stepRev(1);
+  if (e.key === ' ') { e.preventDefault(); toggleRevPlay(); }
+  if (e.key === '[') stepRevFrame(-1);
+  if (e.key === ']') stepRevFrame(1);
 });
 
 mountIcons();
+initWipeController();
 if (localStorage.getItem('aura_theme_v2') === 'light') toggleTheme();
 syncHdriDropdown();
 pollAll();
