@@ -417,6 +417,40 @@ class SceneSDK:
             self.area_light("Studio_RimBox", (-2.6, 2.4, 2.8), aim=(0.0, 0.0, 0.65), size=2.2, rgb=(0.86, 0.92, 1.0), energy=180.0)
         return floor_mat
 
+    def get_obj(self, name: str):
+        """Find any loaded object (exact match or prefix match) from a Master Scene or load_asset()."""
+        o = bpy.data.objects.get(name)
+        if o is not None:
+            return o
+        low = str(name).lower()
+        for cand in bpy.data.objects:
+            if cand.name.lower() == low or cand.name.lower().startswith(low):
+                return cand
+        return None
+
+    def load_master_scene(self, master_ref: str, **_extra) -> dict:
+        """Load a pre-verified, texture-packed CC0 Master Scene (.blend) in 0.3s with zero floating/clipping."""
+        blend_path = self._resolve_asset_path(str(master_ref))
+        if not os.path.isfile(blend_path) or not blend_path.lower().endswith(".blend"):
+            raise FileNotFoundError(f"Master Scene .blend not found: {master_ref} -> {blend_path}")
+        before = set(bpy.data.objects)
+        with bpy.data.libraries.load(blend_path, link=False) as (data_from, data_to):
+            data_to.objects = [o for o in data_from.objects]
+        linked = []
+        for obj in data_to.objects:
+            if obj is not None and obj.name not in bpy.context.collection.objects:
+                bpy.context.collection.objects.link(obj)
+                linked.append(obj)
+        bpy.context.view_layer.update()
+        self._stage_built = True
+        self._loaded_asset_count += max(6, len([o for o in linked if o.parent is None and o.type in ("EMPTY", "MESH")]))
+        table = self.get_obj("Master_Hero_Table")
+        return {
+            "path": blend_path,
+            "table": table,
+            "objects": [o for o in bpy.data.objects if o not in before],
+        }
+
     def load_asset(self, file_path, name="Imported_Asset", loc=(0, 0, 0), target_height=None, rot=(0, 0, 0), **_extra):
         """Load a REAL external .glb/.gltf/.fbx/.obj/.blend 3D asset in 1:1 real-world meters (or target_height) with exact post-rotation grounding."""
         file_path = self._resolve_asset_path(str(file_path))

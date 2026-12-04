@@ -149,20 +149,45 @@ def _strip_code_fences(txt: str) -> str:
 
 
 def _get_real_disk_assets() -> Dict[str, List[Dict[str, Any]]]:
-    """Query verified local .glb/.gltf/.fbx/.obj/.blend models and .hdr/.exr HDRIs from SQLite."""
+    """Query verified local .glb/.gltf/.fbx/.obj models, .blend Master Scenes, and .hdr/.exr HDRIs from SQLite."""
     conn = get_conn()
     rows = [dict(r) for r in conn.execute("SELECT * FROM assets ORDER BY created_at DESC").fetchall()]
     conn.close()
-    models, hdris = [], []
+    models, hdris, scenes = [], [], []
     for a in rows:
         fp = a.get("file_path") or ""
         if fp.startswith("builtin://") or not os.path.isfile(fp):
             continue
         if a.get("category") == "hdri_sky":
             hdris.append(a)
+        elif a.get("category") == "3d_scene" and fp.lower().endswith(".blend"):
+            scenes.append(a)
         elif a.get("category") in ("3d_model", "3d_scene"):
             models.append(a)
-    return {"models": models, "hdris": hdris}
+    return {"models": models, "hdris": hdris, "scenes": scenes}
+
+
+def _pick_master_scene(shot_spec: dict, scenes: List[Dict[str, Any]], preferred_master_id: str = "AUTO") -> Optional[Dict[str, Any]]:
+    """Select the best pre-verified CC0 .blend Master Scene for >90% FPY photorealism (or None if 'NONE')."""
+    if not scenes or preferred_master_id == "NONE":
+        return None
+    if preferred_master_id and preferred_master_id != "AUTO":
+        for s in scenes:
+            if s["asset_id"] == preferred_master_id:
+                return s
+    blob = json.dumps(shot_spec, ensure_ascii=False).lower()
+    rules = [
+        (("工业", "工坊", "车间", "仓库", "货架", "机械", "管道", "industrial", "workshop", "factory", "warehouse"), "MASTER_SCENE_INDUSTRIAL_WORKSHOP"),
+        (("咖啡", "街角", "街道", "户外", "室外", "庭院", "露台", "street", "cafe", "outdoor", "courtyard", "asphalt"), "MASTER_SCENE_CAFE_COURTYARD"),
+        (("书房", "贵族", "古典", "落地钟", "象棋", "哥特", "导演", "study", "manor", "chess", "clock", "gothic"), "MASTER_SCENE_GRAND_STUDY"),
+        (("展厅", "雕塑", "艺术", "影音", "电视", "巴洛克", "gallery", "statue", "bust", "console", "lounge"), "MASTER_SCENE_GALLERY_LOUNGE"),
+        (("客厅", "沙发", "茶几", "橡木", "茶具", "living", "loft", "sofa", "interior"), "MASTER_SCENE_SUNLIT_LOFT"),
+    ]
+    by_id = {s["asset_id"]: s for s in scenes}
+    for kws, target_id in rules:
+        if target_id in by_id and any(k in blob for k in kws):
+            return by_id[target_id]
+    return scenes[0]
 
 
 def _pick_auto_hdri(shot_spec: dict, hdris: List[Dict[str, Any]], preferred_hdri_id: str = "") -> Optional[Dict[str, Any]]:
@@ -194,15 +219,24 @@ def _call_scene_coder(
     fix_feedback: str = "",
     selected_hdri: Optional[Dict[str, Any]] = None,
     available_models: Optional[List[Dict[str, Any]]] = None,
+    selected_master: Optional[Dict[str, Any]] = None,
 ) -> str:
     asset_hint_lines = []
+    if selected_master:
+        asset_hint_lines.append(
+            f"- ★ PRE-VERIFIED COMMERCIAL MASTER SCENE (.blend) ASSIGNED (MANDATORY — CALL THIS FIRST LINE OF `build_scene(sdk)`!):\n"
+            f"    `ms = sdk.load_master_scene({json.dumps(selected_master['asset_id'])})`\n"
+            f"    # {selected_master['name']} | {selected_master.get('license_proof', '')}\n"
+            f"    # Already contains physically grounded architectural walls/floor/lighting + 8-10 real CC0 furniture & props + anchor `ms['table']` (`Master_Hero_Table`)!\n"
+            f"    # DO NOT call `sdk.build_pbr_stage()` again and DO NOT duplicate large furniture/carts/tables/sofas already in the Master Scene! Add at most 0-2 small tabletop props via `sdk.place_on_top(prop, ms['table'])`, switch HDRI mood via `sdk.load_hdri(...)`, track focal objects (`sdk.track(...)`), and author a silky-smooth front-hemisphere camera arc matching the camera hint above!"
+        )
     if selected_hdri:
         asset_hint_lines.append(
-            f"- REAL CC0 HDRI AVAILABLE (RECOMMENDED — call right at start of build_scene using its ASCII asset_id): "
+            f"- REAL CC0 HDRI AVAILABLE (RECOMMENDED — call right after Master Scene using its ASCII asset_id): "
             f"`sdk.load_hdri({json.dumps(selected_hdri['asset_id'])}, strength=1.05)`  # {selected_hdri['name']}"
         )
     if available_models:
-        asset_hint_lines.append("- REAL SCANNED CC0 3D PBR MODELS IN LIBRARY (YOU MUST USE THESE REAL ASSETS via `sdk.load_asset(asset_id, name=..., loc=(x,y,0), target_height=None, rot=(0,0,rz))`!):")
+        asset_hint_lines.append("- REAL SCANNED CC0 3D PBR MODELS IN LIBRARY (use via `sdk.load_asset(asset_id, name=..., loc=(x,y,0), target_height=None, rot=(0,0,rz))` + `sdk.place_on_top(...)`!):")
         for m in available_models[:60]:
             asset_hint_lines.append(f"    * {m['asset_id']}  # {m['name']}")
     asset_block = ("\nREAL REGISTERED DISK ASSETS (ALWAYS pass exact ASCII asset_id):\n" + "\n".join(asset_hint_lines) + "\n") if asset_hint_lines else ""
@@ -213,7 +247,9 @@ def _call_scene_coder(
         "NEVER call `build_scene(sdk)` at top level! NEVER import third-party packages; only `math`, `random`, `bpy`, `from mathutils import Vector`. "
         "SceneSDK Cinema API:\n"
         "- sdk.frames (int), sdk.fps (int)\n"
-        "- sdk.build_pbr_stage(style='interior_wood'|'industrial_concrete'|'outdoor_asphalt'|'studio_cyc', size=24.0)  # MANDATORY: builds photoreal procedural PBR floor + open-front architectural walls (y>=3.6m, x<=-4.8m) + cinema softboxes!\n"
+        "- sdk.load_master_scene(master_id) -> dict(table=Master_Hero_Table_obj, objects=[...])  # Loads a pre-verified, texture-packed CC0 Master Scene (.blend) with zero floating/clipping!\n"
+        "- sdk.get_obj(name) -> Blender object (e.g. 'Master_Hero_Table', 'Master_Prop_Camera', 'Master_Prop_Lantern')\n"
+        "- sdk.build_pbr_stage(style='interior_wood'|'industrial_concrete'|'outdoor_asphalt'|'studio_cyc', size=24.0)  # Use ONLY when no Master Scene is assigned\n"
         "- sdk.load_hdri(asset_id, strength=1.0)  # MANDATORY: loads real CC0 .hdr environment map for photoreal reflections\n"
         "- sdk.load_asset(asset_id, name='Obj', loc=(x, y, 0.0), target_height=None, rot=(0, 0, rz))  # Loads real scanned PBR .gltf/.glb in 1:1 REAL-WORLD METERS! Leave target_height=None unless specifically resizing.\n"
         "- sdk.place_on_top(child_obj, support_obj, offset_xy=(ox, oy))  # MANDATORY for EVERY tabletop/shelf prop! Computes exact tabletop max_z & clamps inside surface so ZERO props ever float or overhang!\n"
@@ -278,9 +314,13 @@ def _execute_shot_pipeline(
     recipe_path = os.path.join(out_dir, "recipe.json")
     disk_assets = _get_real_disk_assets()
     selected_hdri = _pick_auto_hdri(shot, disk_assets["hdris"], recipe.get("preferred_hdri_id", ""))
+    selected_master = _pick_master_scene(shot, disk_assets["scenes"], recipe.get("master_scene_id", "AUTO"))
     if selected_hdri:
         recipe["preferred_hdri_path"] = selected_hdri["file_path"]
         recipe["preferred_hdri_id"] = selected_hdri["asset_id"]
+    if selected_master:
+        recipe["master_scene_id"] = selected_master["asset_id"]
+        recipe["master_scene_path"] = selected_master["file_path"]
     with open(recipe_path, "w", encoding="utf-8") as f:
         json.dump(recipe, f, ensure_ascii=False, indent=2)
 
@@ -314,12 +354,21 @@ def _execute_shot_pipeline(
             fix_feedback=fix_feedback,
             selected_hdri=selected_hdri,
             available_models=disk_assets["models"],
+            selected_master=selected_master,
         )
 
         # Static Anti-Primitive Quality Guard (0.01s pre-check saves 100% wasted GPU renders on Lego boxes!)
         load_asset_calls = len(re.findall(r"sdk\.load_asset\s*\(", scene_code))
-        has_pbr_stage = bool(re.search(r"sdk\.build_pbr_stage\s*\(", scene_code))
-        if len(disk_assets["models"]) >= 3 and (load_asset_calls < 2 or not has_pbr_stage):
+        uses_master_scene = bool(re.search(r"sdk\.load_master_scene\s*\(", scene_code))
+        has_pbr_stage = uses_master_scene or bool(re.search(r"sdk\.build_pbr_stage\s*\(", scene_code))
+        if selected_master and not uses_master_scene:
+            fix_feedback = (
+                f"[STATIC_QUALITY_GUARD] A pre-verified Master Scene `{selected_master['asset_id']}` was assigned, "
+                f"but `sdk.load_master_scene({json.dumps(selected_master['asset_id'])})` was not called! Call it on the first line of `build_scene(sdk)`."
+            )
+            AGENT_HUB.log("scene_coder_agent", "heal", f"[{job_id}] 未调用指定母场景 → 立即重写", fix_feedback, job_id)
+            continue
+        if not uses_master_scene and len(disk_assets["models"]) >= 3 and (load_asset_calls < 2 or not has_pbr_stage):
             fix_feedback = (
                 f"[STATIC_QUALITY_GUARD] Rejected BEFORE rendering: found only {load_asset_calls} `sdk.load_asset(...)` calls "
                 f"and `sdk.build_pbr_stage(...)`={has_pbr_stage}. "
@@ -331,8 +380,9 @@ def _execute_shot_pipeline(
         code_path = os.path.join(out_dir, "ai_scene_code.py")
         with open(code_path, "w", encoding="utf-8") as cf:
             cf.write(scene_code)
-        AGENT_HUB.set_agent("scene_coder_agent", "PASS", f"已输出 {len(scene_code.splitlines())} 行源码（载入 {load_asset_calls} 个真实 3D 模型）")
-        AGENT_HUB.log("scene_coder_agent", "code", f"[{job_id}] Blender Python 源码就绪", f"共 {len(scene_code.splitlines())} 行代码（载入 {load_asset_calls} 个真实 CC0 资产）\n\n" + "\n".join(scene_code.splitlines()[:18]) + "\n...", job_id)
+        code_badge = f"母场景 {selected_master['asset_id']} + {load_asset_calls} 扩展道具" if uses_master_scene else f"载入 {load_asset_calls} 个真实 3D 模型"
+        AGENT_HUB.set_agent("scene_coder_agent", "PASS", f"已输出 {len(scene_code.splitlines())} 行源码（{code_badge}）")
+        AGENT_HUB.log("scene_coder_agent", "code", f"[{job_id}] Blender Python 源码就绪", f"共 {len(scene_code.splitlines())} 行代码（{code_badge}）\n\n" + "\n".join(scene_code.splitlines()[:18]) + "\n...", job_id)
 
         # AGENT 4: RENDER & 4D GT AGENT (Popen for instant cancel + live frame-by-frame progress)
         AGENT_HUB.active_out_dir = out_dir
@@ -365,7 +415,7 @@ def _execute_shot_pipeline(
             and os.path.isfile(os.path.join(out_dir, "clay_lod2.mp4"))
         )
         if not expected_ok:
-            err_tail = ((stderr_txt or "") + "\n" + (stdout_txt or ""))[-900:]
+            err_tail = ((stdout_txt or "")[-250:] + "\n--- STDERR ---\n" + (stderr_txt or "")[-950:]).strip()
             AGENT_HUB.set_agent("render_4d_agent", "ERROR", "预飞/Blender 检出异常，交回代码 Agent 自愈")
             AGENT_HUB.log("render_4d_agent", "heal", f"[{job_id}] 捕获 Blender / 预飞报错 → 秒级触发代码自愈", err_tail, job_id)
             fix_feedback = f"Blender/Preflight execution failed (rc={proc.returncode}):\n{err_tail}\nFix ALL Python/Blender API or camera occlusion errors cleanly."
@@ -505,6 +555,7 @@ def run_autonomous_mission(
     include_world_gt: bool = True,
     max_self_heal: int = 2,
     preferred_hdri_id: str = "AUTO",
+    master_scene_id: str = "AUTO",
 ):
     """Full 6-Agent Autonomous Pipeline driven by real Gemini 3 LLM + Vision."""
     AGENT_HUB.reset_for_run(brief)
@@ -540,7 +591,14 @@ def run_autonomous_mission(
             "IMPORTANT: sun_elev_deg MUST be between 18 and 55."
         )
         plan = call_gemini(director_prompt, expect_json=True, temperature=0.55)
-        shots = plan.get("shots", [])[:count]
+        if isinstance(plan, list):
+            shots = [s for s in plan if isinstance(s, dict)][:count]
+        elif isinstance(plan, dict):
+            shots = [s for s in (plan.get("shots") or []) if isinstance(s, dict)][:count]
+            if not shots and "title_cn" in plan:
+                shots = [plan]
+        else:
+            shots = []
         if not shots:
             raise RuntimeError("Director Agent returned empty shots plan.")
 
@@ -574,8 +632,9 @@ def run_autonomous_mission(
                 "palette": shot.get("palette", {"name": "cyber_steel", "hero_rgb": [0.18, 0.35, 0.7], "accent_rgb": [0.05, 0.9, 1.0], "env_rgb": [0.22, 0.25, 0.3]}),
                 "width": w, "height": h, "fps": fps, "frames": frames, "duration_sec": duration_sec,
                 "engine": engine, "include_multi_lod": include_multi_lod, "include_world_gt": include_world_gt,
-                "license_tag": "CUSTOM_OWNED",
+                "license_tag": "CC0",
                 "preferred_hdri_id": preferred_hdri_id,
+                "master_scene_id": master_scene_id,
                 "director_brief": brief,
                 "shot_blueprint": shot,
             }

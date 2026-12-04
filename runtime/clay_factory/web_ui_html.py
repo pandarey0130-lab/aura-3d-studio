@@ -557,6 +557,7 @@ STUDIO_HTML = r"""<!doctype html>
         </div>
         <div class="inline-params">
           <span>执行节点</span><select id="mTargetNode"><option value="local">本地主机</option></select>
+          <span>场景母库</span><select id="mMasterScene"><option value="AUTO" selected>自动匹配母场景 (.blend)</option><option value="NONE">自由拼装（不用母场景）</option></select>
           <span>批次</span><input id="mBatch" value="WM_AI_STUDIO" style="width:116px;" />
           <span>数量</span><select id="mCount"><option value="1" selected>1 条</option><option value="2">2 条</option><option value="3">3 条</option><option value="5">5 条</option></select>
           <span>画幅</span><select id="mRes"><option value="640x360" selected>640×360 快速验证</option><option value="1280x720">1280×720 HD</option><option value="1920x1080">1920×1080 FHD</option></select>
@@ -751,8 +752,9 @@ STUDIO_HTML = r"""<!doctype html>
         <span class="left"><span data-ic="shield"></span>已入库合规资产台账</span>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <input id="assetSearchInp" class="inp" style="width:200px;padding:5px 10px;font-size:12px;" placeholder="筛选已入库资产 ID / 名称..." oninput="renderAssetsTable()" />
-          <select id="assetCatFilter" class="inp" style="width:130px;padding:5px 8px;font-size:12px;" onchange="renderAssetsTable()">
+          <select id="assetCatFilter" class="inp" style="width:140px;padding:5px 8px;font-size:12px;" onchange="renderAssetsTable()">
             <option value="ALL">全部分类</option>
+            <option value="3d_scene">母场景 (.blend)</option>
             <option value="3d_model">3D 模型</option>
             <option value="hdri_sky">HDRI 天空球</option>
           </select>
@@ -1302,6 +1304,7 @@ async function launchMission() {
       duration_sec: parseFloat(document.getElementById('mDur').value),
       engine: document.getElementById('mEngine').value,
       preferred_hdri_id: document.getElementById('mHdri').value,
+      master_scene_id: document.getElementById('mMasterScene')?.value || 'AUTO',
     }),
   })).json();
   if (res.ok && res.node_id) {
@@ -1514,11 +1517,21 @@ async function syncHdriDropdown() {
     const rows = await (await fetch('/api/assets')).json();
     const hdris = rows.filter(a => a.category === 'hdri_sky');
     const sel = document.getElementById('mHdri');
-    if (!sel) return;
-    const prev = sel.value || 'AUTO';
-    sel.innerHTML = '<option value="AUTO">自动匹配资产库</option>' + hdris.map(h =>
-      `<option value="${esc(h.asset_id)}" ${h.asset_id===prev?'selected':''}>${esc(h.name)}</option>`
-    ).join('');
+    if (sel) {
+      const prev = sel.value || 'AUTO';
+      sel.innerHTML = '<option value="AUTO">自动匹配资产库</option>' + hdris.map(h =>
+        `<option value="${esc(h.asset_id)}" ${h.asset_id===prev?'selected':''}>${esc(h.name)}</option>`
+      ).join('');
+    }
+    const scenes = rows.filter(a => a.category === '3d_scene');
+    const msel = document.getElementById('mMasterScene');
+    if (msel) {
+      const mprev = msel.value || 'AUTO';
+      msel.innerHTML = '<option value="AUTO">自动匹配母场景 (.blend)</option>' + scenes.map(s =>
+        `<option value="${esc(s.asset_id)}" ${s.asset_id===mprev?'selected':''}>${esc(s.name)}</option>`
+      ).join('') + '<option value="NONE">自由拼装（不用母场景）</option>';
+      if (Array.from(msel.options).some(o => o.value === mprev)) msel.value = mprev;
+    }
   } catch (e) {}
 }
 

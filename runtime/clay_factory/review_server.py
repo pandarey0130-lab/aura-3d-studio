@@ -613,6 +613,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     duration_sec=float(payload.get("duration_sec", 1.5)),
                     engine=req_eng,
                     preferred_hdri_id=payload.get("preferred_hdri_id", "AUTO"),
+                    master_scene_id=payload.get("master_scene_id", "AUTO"),
                 )
                 self._send_json(res)
 
