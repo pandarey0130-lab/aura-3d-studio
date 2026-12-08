@@ -152,7 +152,64 @@ def build_vertical_hud(job_id: str, out_dir: str, fps: int = 24) -> str:
     ret = proc.wait()
     if ret != 0:
         raise RuntimeError(f"HUD ffmpeg exited with {ret}")
+    # Auto-generate exact Top-Bottom comparison videos matching Client Whitebox Replication format
+    build_top_bottom_pair(out_dir, "target.mp4", "semantic_proxy.mp4", "compare_pair_vertical.mp4")
+    build_top_bottom_pair(out_dir, "target.mp4", "clay_lod2.mp4", "compare_clay_vertical.mp4")
     return hud_p
+
+
+def build_top_bottom_pair(out_dir: str, top_name: str, bottom_name: str, out_name: str) -> str:
+    """Stack Top (Reference/Target) + Bottom (Whitebox/Clay) into a crisp synchronized MP4."""
+    top_p = os.path.join(out_dir, top_name)
+    bot_p = os.path.join(out_dir, bottom_name)
+    if not (os.path.isfile(top_p) and os.path.isfile(bot_p)):
+        return ""
+    out_p = os.path.join(out_dir, out_name)
+    ffmpeg = find_ffmpeg()
+    try:
+        subprocess.check_call(
+            [
+                ffmpeg, "-y", "-v", "error",
+                "-i", top_p, "-i", bot_p,
+                "-filter_complex", "[0:v]setsar=1[v0];[1:v]scale=iw:ih,setsar=1[v1];[v0][v1]vstack=inputs=2[v]",
+                "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "fast",
+                out_p,
+            ]
+        )
+        return out_p
+    except Exception:
+        return ""
+
+
+def write_whitebox_acceptance_checklist(job_id: str, out_dir: str, report: Dict[str, Any], recipe: Dict[str, Any]) -> str:
+    """Generate 《外发验收清单》 directly aligned to Client Whitebox Spec V1.0 Page 7."""
+    g = report.get("gates", {})
+    vlm = report.get("vlm_critic") or {}
+    has_skel = os.path.isfile(os.path.join(out_dir, "skeleton_4d.json"))
+    has_sem = os.path.isfile(os.path.join(out_dir, "semantic_proxy.mp4"))
+    has_wb = os.path.isfile(os.path.join(out_dir, "scene_whitebox.blend"))
+
+    rows = [
+        ("主体", "站位、尺寸、面部/身体贴面朝向标识、关键动作与轨迹", "PASS" if (vlm.get("visual_score", 75) >= 70) else "REVIEW", f"VLM={vlm.get('visual_score', '-')}/100 | 4D骨骼={'已导出' if has_skel else '无'}"),
+        ("场景", "透视、纵深、关键参照物、接触点、遮挡与切镜连续性", "PASS" if g.get("G3_boundary_alignment", {}).get("pass") else "REVIEW", f"2px边缘重合={round(g.get('G3_boundary_alignment', {}).get('recall_2px', 0)*100, 1)}%"),
+        ("镜头", "切镜时点、运镜类型、速度节奏、视角、构图、稳定性", "PASS" if g.get("G6_blend_and_gt_complete", {}).get("cam_speed_ok", True) else "REVIEW", f"角速度={g.get('G6_blend_and_gt_complete', {}).get('max_cam_deg_per_sec', 0)}°/s"),
+        ("光照", "方向、强弱、主客体区分、明显光效与光源运动", "PASS" if g.get("G4_motion_non_static", {}).get("pass") else "REVIEW", f"均亮度={g.get('G4_motion_non_static', {}).get('mean_luma', 0)} | 默认EEVEE"),
+        ("工程", "命名清晰、01_Camera/02_Subjects/03_Scene_Refs/04_Lights 可复核", "PASS" if g.get("G6_blend_and_gt_complete", {}).get("pass") else "REVIEW", f"whitebox.blend={'就绪' if has_wb else 'clay.blend'}"),
+        ("输出", "时长、分辨率、帧率、编码和双风格文件齐全", "PASS" if (g.get("G1_cfr_and_res", {}).get("pass") and g.get("G2_time_sync", {}).get("pass")) else "FAIL", f"{recipe.get('width')}x{recipe.get('height')}@{recipe.get('fps')}fps ΔF={g.get('G2_time_sync', {}).get('delta_frames', 0)} 语义块面={'有' if has_sem else '无'}"),
+    ]
+    md = [
+        f"# 白模视频复刻外发验收清单（V1.0） — `{job_id}`",
+        "",
+        "| 模块 | 检查内容 | 自动预检 | 量化备注 |",
+        "|---|---|---|---|",
+    ]
+    for mod, desc, st, note in rows:
+        md.append(f"| **{mod}** | {desc} | `{st}` | {note} |")
+    md.append("")
+    p = os.path.join(out_dir, "WHITEBOX_ACCEPTANCE_CHECKLIST.md")
+    with open(p, "w", encoding="utf-8") as fp:
+        fp.write("\n".join(md))
+    return p
 
 
 def run_six_gate_qa(job_id: str, out_dir: str, existing_dhashes: List[Dict[str, str]]) -> Tuple[bool, Dict[str, Any], str]:

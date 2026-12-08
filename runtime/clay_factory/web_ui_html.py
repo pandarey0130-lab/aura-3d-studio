@@ -718,7 +718,7 @@ STUDIO_HTML = r"""<!DOCTYPE html>
     <div class="brand">
       <div class="brand-mark" id="brandLogo"></div>
       <div class="brand-text">
-        <h1>AURA Studio <span class="brand-ver">v1.2</span></h1>
+        <h1>AURA Studio <span class="brand-ver">v1.3</span></h1>
         <p>World-Model 4D OS</p>
       </div>
     </div>
@@ -803,11 +803,12 @@ STUDIO_HTML = r"""<!DOCTYPE html>
           </div>
           <div class="composer-bar">
             <div class="chip-row">
+              <button class="chip" style="border-color:rgba(99,102,241,0.45);color:var(--accent-2);" onclick="usePreset('白模视频复刻双人动作场景：车库前停放一辆敞篷车，蓝色 L3 关节人物手提公文包从右侧自然步行穿过画面前景，红色 L2 关节人物坐在车内抬头左右张望，背景搭配粉色车库门与两棵分叉树干，定向日光产生清晰阴影', 'NONE')">车库双人动作白模</button>
+              <button class="chip" style="border-color:rgba(99,102,241,0.45);color:var(--accent-2);" onclick="usePreset('街头人物动作白模：蓝色 L3 人物沿街区慢跑穿过画面，红色 L3 人物在路边挥手致意，搭配街景建筑与分叉行道树，24fps 流畅人物动作与贴面双朝向条清晰可读', 'NONE')">街头慢跑与挥手</button>
+              <button class="chip" style="border-color:rgba(99,102,241,0.45);color:var(--accent-2);" onclick="usePreset('双人拳击动作白模训练样本：室内影棚场景中蓝色 L3 与红色 L3 人物对立出拳直拳勾拳组合动作，贴面头胸双朝向条清晰，前半球平滑横移跟拍', 'NONE')">双人拳击动作</button>
               <button class="chip" onclick="usePreset('复古贵族书房电影级世界模型样本：加载复古贵族书房母场景，保持暖调影棚自然光，相机在前半球安全距离围绕桌面国际象棋、罗马雕像与黄铜提灯执行 45 度电影滑轨缓入缓出推镜', 'MASTER_SCENE_GRAND_STUDY')">贵族书房</button>
               <button class="chip" onclick="usePreset('阳光橡木现代客厅电影级世界模型样本：加载阳光橡木客厅母场景，突出柔和窗光下的布艺沙发、茶几茶具与复古莱卡摄影机，前半球 50 度舒缓电影滑轨推镜', 'MASTER_SCENE_SUNLIT_LOFT')">橡木客厅</button>
-              <button class="chip" onclick="usePreset('工业水泥车间电影级世界模型样本：加载工业水泥车间母场景，展现钢铁货架、工业圆桶、警示牌与咖啡推车机械收银机的金属水泥质感反差，前半球 50 度平滑推进', 'MASTER_SCENE_INDUSTRIAL_WORKSHOP')">工业车间</button>
               <button class="chip" onclick="usePreset('欧洲街角露天咖啡庭院电影级世界模型样本：加载露天咖啡庭院母场景，搭配黄金时刻通透天空 HDRI，展现玻璃橱窗立面、露天桌椅与树影纵深，45 度舒缓侧移', 'MASTER_SCENE_CAFE_COURTYARD')">街角咖啡厅</button>
-              <button class="chip" onclick="usePreset('当代雕塑展厅会客厅世界模型样本：加载当代雕塑展厅母场景，聚焦巴洛克控制台上的大理石胸像与复古相机，45 度电影弧线推镜', 'MASTER_SCENE_GALLERY_LOUNGE')">雕塑展厅</button>
             </div>
             <div class="param-row">
               <label class="param-pill">节点<select id="mTargetNode"><option value="local">本地主机</option></select></label>
@@ -815,8 +816,17 @@ STUDIO_HTML = r"""<!DOCTYPE html>
               <label class="param-pill">画幅<select id="mRes"><option value="640x360">360p 极速</option><option value="1280x720" selected>720p HD</option><option value="1920x1080">1080p FHD</option></select></label>
               <label class="param-pill">时长<select id="mDur"><option value="1.5">1.5s</option><option value="2.0" selected>2.0s</option><option value="4.0">4.0s</option><option value="5.0">5.0s</option></select></label>
               <label class="param-pill">引擎<select id="mEngine"><option value="BLENDER_EEVEE" selected>EEVEE</option><option value="CYCLES">Cycles 光追</option></select></label>
+              <button class="btn btn-sm" style="border-color:rgba(99,102,241,0.45);color:var(--accent-2);" onclick="document.getElementById('v2wDrawer').classList.toggle('open')"><span data-ic="film"></span>实拍反推白模</button>
               <button class="btn btn-sm btn-ghost" onclick="document.getElementById('advParams').classList.toggle('open')">更多</button>
             </div>
+          </div>
+          <div class="adv-params" id="v2wDrawer">
+            <span style="font-size:11.5px;font-weight:600;color:var(--accent-2);white-space:nowrap;">Route 2 · 实拍视频反推 3D 人物白模 (V1.0)</span>
+            <input type="file" id="v2wFile" accept=".mp4,.mov,.mkv,.webm" style="font-size:11.5px;color:var(--text-2);max-width:210px;" />
+            <label class="param-pill">帧率<select id="v2wFps"><option value="24" selected>24fps</option><option value="30">30fps</option></select></label>
+            <label class="param-pill">最大时长<select id="v2wDur"><option value="4.0">4s</option><option value="5.0" selected>5s</option><option value="8.0">8s</option></select></label>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-2);cursor:pointer;white-space:nowrap;"><input type="checkbox" id="v2wCropTop" /> 仅取上半画面</label>
+            <button class="btn btn-primary btn-sm" id="btnV2W" onclick="launchVideoReplication()"><span data-ic="sparkles"></span>开始实拍反推</button>
           </div>
           <div class="adv-params" id="advParams">
             <label class="param-pill">批次<input id="mBatch" value="WM_AI_STUDIO" style="width:120px;" /></label>
@@ -959,6 +969,7 @@ STUDIO_HTML = r"""<!DOCTYPE html>
               <div class="sr-dock-row">
                 <div class="sr-dock-grp">
                   <button class="btn btn-sm btn-ghost" id="btnAutoHeal" onclick="runOrHealJob()"><span data-ic="sparkles"></span>自动修复</button>
+                  <button class="btn btn-sm btn-ghost" onclick="openJobFile(revCur,'WHITEBOX_ACCEPTANCE_CHECKLIST.md')"><span data-ic="shield"></span>验收清单</button>
                   <button class="btn btn-sm btn-ghost" onclick="openJobFile(revCur,'ai_scene_code.py')"><span data-ic="code"></span>源码</button>
                   <button class="btn btn-sm btn-ghost" onclick="openJobFile(revCur,'description.json')"><span data-ic="tag"></span>标注</button>
                   <button class="btn btn-sm btn-ghost" style="color:var(--red);" onclick="deleteCurrentReviewJob()" title="永久删除该样本"><span data-ic="trash"></span>删除</button>
@@ -1197,9 +1208,12 @@ const AGENT_SHORT_NAMES = {
 };
 
 const CH_NAMES = {
+  'compare_pair_vertical.mp4': '上下对比(语义)',
+  'semantic_proxy.mp4': '语义分色白模',
+  'target.mp4': 'Target / 原片',
+  'clay_lod2.mp4': '纯白白模',
+  'compare_clay_vertical.mp4': '上下对比(纯白)',
   'compare_hud_vertical.mp4': '4联 HUD',
-  'clay_lod2.mp4': '白模 LOD2',
-  'target.mp4': 'Target 成片',
   'clay_lod0_box.mp4': '粗白模',
   'aux_depth.mp4': '深度',
   'aux_normal.mp4': '法线',
@@ -1223,7 +1237,7 @@ let revCur = null;
 let revIdx = 0;
 let revBatchFilter = '';
 let revCh = 'target.mp4';
-let revCmpCh = 'clay_lod2.mp4';
+let revCmpCh = 'semantic_proxy.mp4';
 let revViewMode = 'wipe'; // 'wipe' | 'single' | 'dual'
 let revSpeed = 1.0;
 let lastEvKey = '';
@@ -1660,6 +1674,37 @@ async function launchMission() {
   pollAll();
 }
 
+async function launchVideoReplication() {
+  const inp = document.getElementById('v2wFile');
+  if (!inp || !inp.files || !inp.files.length) return toast('请先选择一个参考视频（.mp4 / .mov）');
+  const file = inp.files[0];
+  const btn = document.getElementById('btnV2W');
+  if (btn) { btn.disabled = true; btn.textContent = '上传并反推中...'; }
+  try {
+    const buf = await file.arrayBuffer();
+    let bin = '';
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    const res = await (await fetch('/api/video2clay/run', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        filename: file.name,
+        data_b64: btoa(bin),
+        fps: parseInt(document.getElementById('v2wFps')?.value || '24', 10),
+        max_duration_sec: parseFloat(document.getElementById('v2wDur')?.value || '5.0'),
+        crop_top_half: !!document.getElementById('v2wCropTop')?.checked,
+        batch_name: 'WB_VIDEO_REPLIC',
+      }),
+    })).json();
+    toast(res.ok ? `已启动实拍反推白模：${file.name}（多人姿态追踪 + 场景反演 + EEVEE 渲染）` : (res.error || '启动失败'));
+    if (res.ok) { inp.value = ''; pollAll(); }
+  } catch (e) {
+    toast('提交失败：' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = ICONS.sparkles + '开始实拍反推'; }
+  }
+}
+
 async function stopNode(nid) {
   const r = await (await fetch('/api/cluster/stop', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -1875,13 +1920,13 @@ function renderRevStageMedia() {
   empty?.classList.remove('show');
 
   // If wipe/dual selected but we don't have >=2 matching 16:9 channels, degrade cleanly to single
-  const cmpCandidates = ['clay_lod2.mp4', 'aux_depth.mp4', 'aux_normal.mp4', 'clay_lod0_box.mp4'].filter(f => avail.includes(f));
+  const cmpCandidates = ['semantic_proxy.mp4', 'clay_lod2.mp4', 'aux_depth.mp4', 'aux_normal.mp4', 'clay_lod0_box.mp4'].filter(f => avail.includes(f));
   const canCompare = avail.includes('target.mp4') && cmpCandidates.length > 0;
   const effMode = (revViewMode !== 'single' && canCompare) ? revViewMode : 'single';
   if (!cmpCandidates.includes(revCmpCh) && cmpCandidates.length) revCmpCh = cmpCandidates[0];
-  if (!avail.includes(revCh)) revCh = avail.includes('target.mp4') ? 'target.mp4' : avail[0];
+  if (!avail.includes(revCh)) revCh = avail.includes('compare_pair_vertical.mp4') ? 'compare_pair_vertical.mp4' : (avail.includes('target.mp4') ? 'target.mp4' : avail[0]);
 
-  const isHud = effMode === 'single' && revCh === 'compare_hud_vertical.mp4';
+  const isHud = effMode === 'single' && (revCh === 'compare_hud_vertical.mp4' || revCh === 'compare_pair_vertical.mp4' || revCh === 'compare_clay_vertical.mp4');
   vp.className = `sr-viewport mode-${isHud ? 'hud' : effMode}`;
 
   // Render channel pills contextually
@@ -1891,7 +1936,7 @@ function renderRevStageMedia() {
       `<button class="sr-ch-pill ${fn === revCh ? 'active' : ''}" onclick="revCh='${fn}';renderRevStageMedia()">${CH_NAMES[fn] || fn}</button>`
     ).join('');
   } else {
-    chBox.innerHTML = '<span class="sr-ch-lbl">对比图层 (基准：Target 成片)</span>' + cmpCandidates.map(fn =>
+    chBox.innerHTML = '<span class="sr-ch-lbl">对比图层</span>' + cmpCandidates.map(fn =>
       `<button class="sr-ch-pill ${fn === revCmpCh ? 'active' : ''}" onclick="revCmpCh='${fn}';renderRevStageMedia()">${CH_NAMES[fn] || fn}</button>`
     ).join('');
   }

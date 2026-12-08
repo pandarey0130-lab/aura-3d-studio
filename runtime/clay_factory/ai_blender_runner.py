@@ -21,6 +21,25 @@ import time
 
 import bpy
 from mathutils import Matrix, Vector
+from bpy_extras.object_utils import world_to_camera_view
+
+# Allow sibling imports when executed directly by Blender headless Python
+_THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+if _THIS_DIR not in sys.path:
+    sys.path.insert(0, _THIS_DIR)
+
+from character_motion_engine import (  # noqa: E402
+    SemanticHumanRig,
+    build_semantic_convertible,
+    build_semantic_garage_row,
+    build_semantic_tree,
+    ensure_standard_collections,
+    infer_semantic_role,
+    make_clay_material_for_obj,
+    make_semantic_material,
+    move_to_collection,
+    tag_semantic,
+)
 
 
 class SceneSDK:
@@ -31,12 +50,15 @@ class SceneSDK:
         self.frames = int(recipe["frames"])
         self.fps = int(recipe["fps"])
         self.tracked = []
+        self.human_rigs = []
         self.cam_target = Vector((0.0, 0.0, 1.4))
         self._cam_aim_fn = None
         self._hdri_loaded = False
         self._stage_built = False
         self._loaded_asset_count = 0
+        self._has_semantic_characters = False
         self.assets_dir = os.environ.get("AURA_ASSETS_DIR") or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets"))
+        ensure_standard_collections()
 
     def _resolve_asset_path(self, ref: str) -> str:
         """Resolve ASCII asset_id, relative path under assets/, SQLite registry, or absolute path."""
@@ -177,6 +199,96 @@ class SceneSDK:
         if parent:
             o.parent = parent
         return o
+
+    def tag_semantic(self, obj, role: str, col_name: str = None):
+        return tag_semantic(obj, role, col_name=col_name)
+
+    def build_semantic_human(
+        self,
+        name: str = "SUB_01_PersonBlue",
+        semantic_role: str = "person_blue",
+        level: str = "L3",
+        height: float = 1.76,
+        loc=(0.0, 0.0, 0.0),
+        rot_z_deg: float = 0.0,
+        handheld_prop: str = None,
+        outfit_style: str = "casual_dark",
+    ):
+        """Create a client-spec L0/L1/L2/L3 articulated humanoid with flush head+chest orientation stripes."""
+        self._has_semantic_characters = True
+        self._loaded_asset_count += 1
+        return SemanticHumanRig(
+            self,
+            name=name,
+            semantic_role=semantic_role,
+            level=level,
+            height=height,
+            loc=loc,
+            rot_z_deg=rot_z_deg,
+            handheld_prop=handheld_prop,
+            outfit_style=outfit_style,
+        )
+
+    def build_semantic_convertible(self, name: str = "REF_Convertible", loc=(0.0, 0.0, 0.0), rot_z_deg: float = -22.0):
+        self._loaded_asset_count += 1
+        return build_semantic_convertible(self, name=name, loc=loc, rot_z_deg=rot_z_deg)
+
+    def build_semantic_garage_row(self, name: str = "ENV_GarageRow", loc=(-1.2, 3.8, 0.0), rot_z_deg: float = -8.0, bays: int = 4, open_bay: int = 0):
+        self._stage_built = True
+        self._loaded_asset_count += 1
+        return build_semantic_garage_row(self, name=name, loc=loc, rot_z_deg=rot_z_deg, bays=bays, open_bay=open_bay)
+
+    def build_semantic_tree(self, name: str = "ENV_Tree_01", loc=(4.2, 5.2, 0.0), height: float = 4.6, seed: int = 7):
+        return build_semantic_tree(self, name=name, loc=loc, height=height, seed=seed)
+
+    def add_shot_marker(self, name: str, frame: int):
+        """Add clean timeline shot cut marker per Whitebox Spec Section 4.1."""
+        bpy.context.scene.timeline_markers.new(str(name), frame=max(1, int(frame)))
+
+    def write_delivery_notes(self, text: str):
+        """Embed editable delivery/review notes inside the .blend file (Spec Section 6.1)."""
+        txt = bpy.data.texts.get("README_DELIVERY_NOTES.txt") or bpy.data.texts.new("README_DELIVERY_NOTES.txt")
+        txt.clear()
+        txt.write(str(text))
+
+    def load_character(
+        self,
+        file_path,
+        name: str = "SUB_01_RiggedChar",
+        loc=(0.0, 0.0, 0.0),
+        target_height: float = 1.76,
+        rot=(0.0, 0.0, 0.0),
+        action_name: str = None,
+        semantic_role: str = "person_blue",
+    ):
+        """Load a rigged .glb/.fbx humanoid character, activate its skeletal animation & tag semantically."""
+        root = self.load_asset(file_path, name=name, loc=loc, target_height=target_height, rot=rot)
+        tag_semantic(root, semantic_role, col_name="02_Subjects")
+        self._has_semantic_characters = True
+        # Find armature & select requested action if multiple exist
+        arms = [o for o in bpy.data.objects if o.type == "ARMATURE" and (o == root or o.parent == root or (o.parent and o.parent.parent == root))]
+        if arms and bpy.data.actions:
+            arm = arms[0]
+            chosen = None
+            if action_name:
+                low = str(action_name).lower()
+                for act in bpy.data.actions:
+                    if low in act.name.lower():
+                        chosen = act
+                        break
+            if chosen is not None:
+                arm.animation_data_create()
+                arm.animation_data.action = chosen
+            # Loop action smoothly across 1..frames via F-curve cycles
+            if arm.animation_data and arm.animation_data.action:
+                try:
+                    for fc in arm.animation_data.action.fcurves:
+                        if not any(m.type == "CYCLES" for m in fc.modifiers):
+                            fc.modifiers.new(type="CYCLES")
+                except Exception:
+                    pass
+        self.track(root)
+        return root
 
     def track(self, obj):
         self.tracked.append(obj)
@@ -539,9 +651,10 @@ class SceneSDK:
 
     def set_camera_keyframes(self, pos_fn, aim_fn, lens_fn=None):
         """Animate main camera with frame-accurate ray-cast obstacle clearance guard."""
-        cam_data = bpy.data.cameras.new("MainCamera")
-        cam_obj = bpy.data.objects.new("MainCamera", cam_data)
+        cam_data = bpy.data.cameras.new("CAM_Main")
+        cam_obj = bpy.data.objects.new("CAM_Main", cam_data)
         bpy.context.collection.objects.link(cam_obj)
+        move_to_collection(cam_obj, "01_Camera")
         bpy.context.scene.camera = cam_obj
         self._cam_aim_fn = aim_fn
 
@@ -653,14 +766,67 @@ def make_normal_mat():
     return m
 
 
-def override_all_mesh_mats(mat):
+def override_all_mesh_mats(mat, preserve_clay_stripes: bool = False):
     for obj in bpy.data.objects:
         if obj.type == "MESH":
+            use_m = make_clay_material_for_obj(obj, mat) if preserve_clay_stripes else mat
             if len(obj.data.materials) == 0:
-                obj.data.materials.append(mat)
+                obj.data.materials.append(use_m)
             else:
                 for i in range(len(obj.data.materials)):
-                    obj.data.materials[i] = mat
+                    obj.data.materials[i] = use_m
+
+
+def apply_semantic_blockout_mats():
+    """Swap every mesh to its crisp client-spec Semantic Color Blockout material (preserving flush stripes)."""
+    for obj in bpy.data.objects:
+        if obj.type != "MESH":
+            continue
+        role = infer_semantic_role(obj)
+        sb = obj.get("aura_stripe_bounds") if hasattr(obj, "get") else None
+        stripe_tup = tuple(float(x) for x in sb) if sb is not None else None
+        smat = make_semantic_material(role, stripe_bounds=stripe_tup)
+        if len(obj.data.materials) == 0:
+            obj.data.materials.append(smat)
+        else:
+            for i in range(len(obj.data.materials)):
+                obj.data.materials[i] = smat
+
+
+def setup_semantic_sun_lighting(lighting: dict):
+    """Crisp directional daylight + neutral overcast sky matching Whitebox Spec Section 5."""
+    scene = bpy.context.scene
+    world = bpy.data.worlds.new("World_Semantic")
+    scene.world = world
+    world.use_nodes = True
+    bg = world.node_tree.nodes.get("Background")
+    bg.inputs["Color"].default_value = (0.58, 0.61, 0.65, 1.0)
+    bg.inputs["Strength"].default_value = 0.85
+
+    for o in list(bpy.data.objects):
+        if o.type == "LIGHT":
+            bpy.data.objects.remove(o, do_unlink=True)
+
+    sun_data = bpy.data.lights.new("LIGHT_SunKey", type="SUN")
+    sun_data.energy = float(lighting.get("sun_energy", 4.2))
+    sun_data.color = (1.0, 0.98, 0.94)
+    sun_data.angle = math.radians(1.5)  # crisp clean readable shadow edge
+    sun = bpy.data.objects.new("LIGHT_SunKey", sun_data)
+    bpy.context.collection.objects.link(sun)
+    move_to_collection(sun, "04_Lights")
+    sun_elev = max(14.0, min(78.0, float(lighting.get("sun_elev_deg", 34.0))))
+    sun_azim = float(lighting.get("sun_azim_deg", 45.0))
+    sun.rotation_euler = (math.radians(90.0 - sun_elev), 0.0, math.radians(sun_azim))
+
+    fill_d = bpy.data.lights.new("LIGHT_SkyFill", type="AREA")
+    fill_d.energy = 110.0
+    fill_d.size = 16.0
+    fill_d.color = (0.88, 0.92, 1.0)
+    fill = bpy.data.objects.new("LIGHT_SkyFill", fill_d)
+    bpy.context.collection.objects.link(fill)
+    move_to_collection(fill, "04_Lights")
+    fill.location = (-8.0, -8.0, 12.0)
+    fill.rotation_euler = (math.radians(40), 0.0, math.radians(-45))
 
 
 def setup_base_lighting(lighting: dict, is_clay: bool = False):
@@ -826,12 +992,14 @@ def create_lod0_proxies(clay_mat):
     return hidden, proxies
 
 
-def export_4d_gt(cam_obj, tracked, recipe, out_dir):
+def export_4d_gt(cam_obj, tracked, recipe, out_dir, human_rigs=None):
     scene = bpy.context.scene
     w, h, n = recipe["width"], recipe["height"], recipe["frames"]
     sw = cam_obj.data.sensor_width
     cv_flip = Matrix(((1, 0, 0, 0), (0, -1, 0, 0), (0, 0, -1, 0), (0, 0, 0, 1)))
-    cam_frames, obj_frames = [], []
+    cam_frames, obj_frames, skel_frames = [], [], []
+    rigs = human_rigs or []
+    armatures = [o for o in bpy.data.objects if o.type == "ARMATURE"]
     for f in range(1, n + 1):
         scene.frame_set(f)
         dg = bpy.context.evaluated_depsgraph_get()
@@ -860,10 +1028,45 @@ def export_4d_gt(cam_obj, tracked, recipe, out_dir):
                 }
         obj_frames.append({"frame": f, "objects": fobjs})
 
+        # Export 4D 3D+2D skeleton joint trajectories for every character rig & armature
+        if rigs or armatures:
+            f_chars = {}
+            for rig in rigs:
+                jmap = {}
+                for jn, jo in rig.joints.items():
+                    if jo.name in bpy.data.objects:
+                        je = jo.evaluated_get(dg)
+                        wp = je.matrix_world.translation
+                        ndc = world_to_camera_view(scene, ce, wp)
+                        jmap[jn] = {
+                            "xyz": [round(wp.x, 4), round(wp.y, 4), round(wp.z, 4)],
+                            "uv_px": [round(ndc.x * w, 1), round((1.0 - ndc.y) * h, 1)],
+                            "in_view": bool(0.0 <= ndc.x <= 1.0 and 0.0 <= ndc.y <= 1.0 and ndc.z > 0.0),
+                        }
+                f_chars[rig.name] = {"level": rig.level, "semantic_role": rig.semantic_role, "joints": jmap}
+            for arm in armatures:
+                ae = arm.evaluated_get(dg)
+                jmap = {}
+                for pb in ae.pose.bones:
+                    if len(jmap) >= 32:
+                        break
+                    wp = ae.matrix_world @ pb.head
+                    ndc = world_to_camera_view(scene, ce, wp)
+                    jmap[pb.name] = {
+                        "xyz": [round(wp.x, 4), round(wp.y, 4), round(wp.z, 4)],
+                        "uv_px": [round(ndc.x * w, 1), round((1.0 - ndc.y) * h, 1)],
+                        "in_view": bool(0.0 <= ndc.x <= 1.0 and 0.0 <= ndc.y <= 1.0 and ndc.z > 0.0),
+                    }
+                f_chars[arm.name] = {"level": "RIGGED_GLB", "semantic_role": infer_semantic_role(arm), "joints": jmap}
+            skel_frames.append({"frame": f, "time_sec": round((f - 1) / recipe["fps"], 4), "characters": f_chars})
+
     with open(os.path.join(out_dir, "camera_trajectory.json"), "w", encoding="utf-8") as fp:
         json.dump({"job_id": recipe["job_id"], "fps": recipe["fps"], "width": w, "height": h, "frames": cam_frames}, fp, indent=2)
     with open(os.path.join(out_dir, "object_trajectories.json"), "w", encoding="utf-8") as fp:
         json.dump({"job_id": recipe["job_id"], "fps": recipe["fps"], "frames": obj_frames}, fp, indent=2)
+    if skel_frames:
+        with open(os.path.join(out_dir, "skeleton_4d.json"), "w", encoding="utf-8") as fp:
+            json.dump({"job_id": recipe["job_id"], "fps": recipe["fps"], "width": w, "height": h, "frames": skel_frames}, fp, indent=2)
 
 
 def enable_cycles_gpu(scene):
@@ -982,26 +1185,58 @@ def main():
                 f"is blocked (<1.35m) by {sorted(blockers)}. Move buildings outside camera orbit radius or keep camera inside clear corridor!"
             )
 
-    export_4d_gt(scene.camera, sdk.tracked, recipe, args.out_dir)
+    export_4d_gt(scene.camera, sdk.tracked, recipe, args.out_dir, human_rigs=sdk.human_rigs)
+
+    # Always write clear editable delivery notes into .blend (Spec Section 6.1)
+    if "README_DELIVERY_NOTES.txt" not in bpy.data.texts:
+        sdk.write_delivery_notes(
+            f"AURA Studio Whitebox Delivery Engineering File\n"
+            f"Job ID: {recipe.get('job_id')}\n"
+            f"Title: {recipe.get('title_cn', '')}\n"
+            f"Resolution: {recipe.get('width')}x{recipe.get('height')} @ {recipe.get('fps')}fps ({recipe.get('frames')} frames)\n"
+            f"Subjects: {[r.name + '(' + r.level + ')' for r in sdk.human_rigs]}\n"
+            f"Collections: 01_Camera / 02_Subjects / 03_Scene_Refs / 04_Lights\n"
+        )
 
     prog_path = os.path.join(args.out_dir, "_render_progress.json")
     run_t0 = time.time()
+    skip_target = bool(recipe.get("skip_target_render", False))
+    inc_semantic = bool(recipe.get("include_semantic_proxy", False)) or bool(sdk._has_semantic_characters)
     inc_lod = bool(recipe.get("include_multi_lod", True))
     inc_gt = bool(recipe.get("include_world_gt", True))
-    total_passes = 2 + (1 if inc_lod else 0) + (2 if inc_gt else 0)
+    total_passes = (0 if skip_target else 1) + (1 if inc_semantic else 0) + 1 + (1 if inc_lod else 0) + (2 if inc_gt else 0)
     p_idx = 1
 
-    # 1. Target pass (48 samples for Cycles OptiX/CUDA photoreal + OIDN denoise; 24 for EEVEE)
-    tgt_samples = 48 if scene.render.engine == "CYCLES" else 24
-    render_pass(scene, os.path.join(args.out_dir, "_tmp_target"), os.path.join(args.out_dir, "target.mp4"), args.ffmpeg, recipe["fps"], samples=tgt_samples, pass_name="Target 写实成片", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
-    p_idx += 1
+    # 1. Target pass (skipped in Route 2 Video-to-3D where original real video IS target.mp4!)
+    if not skip_target:
+        tgt_samples = 48 if scene.render.engine == "CYCLES" else 24
+        render_pass(scene, os.path.join(args.out_dir, "_tmp_target"), os.path.join(args.out_dir, "target.mp4"), args.ffmpeg, recipe["fps"], samples=tgt_samples, pass_name="Target 写实成片", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
+        p_idx += 1
 
-    # 2. Clay LOD2 pass + save clean .blend
+    # 1b. Client-Spec Semantic Color Blockout pass (semantic_proxy.mp4 + editable scene_whitebox.blend!)
+    if inc_semantic:
+        prev_vt = scene.view_settings.view_transform
+        try:
+            scene.view_settings.view_transform = "Standard"
+            scene.view_settings.look = "None"
+        except Exception:
+            pass
+        setup_semantic_sun_lighting(recipe.get("lighting", {}))
+        apply_semantic_blockout_mats()
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(args.out_dir, "scene_whitebox.blend"), compress=True)
+        render_pass(scene, os.path.join(args.out_dir, "_tmp_semantic"), os.path.join(args.out_dir, "semantic_proxy.mp4"), args.ffmpeg, recipe["fps"], samples=16, pass_name="语义分色白模 Proxy", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
+        p_idx += 1
+        try:
+            scene.view_settings.view_transform = prev_vt
+        except Exception:
+            pass
+
+    # 2. Pure White Studio AO Clay LOD2 pass (preserves flush cyan orientation stripes on Head & Chest!)
     clay_mat = make_clay_mat()
     setup_base_lighting(recipe.get("lighting", {}), is_clay=True)
-    override_all_mesh_mats(clay_mat)
+    override_all_mesh_mats(clay_mat, preserve_clay_stripes=True)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(args.out_dir, "scene_clay.blend"), compress=True)
-    render_pass(scene, os.path.join(args.out_dir, "_tmp_clay2"), os.path.join(args.out_dir, "clay_lod2.mp4"), args.ffmpeg, recipe["fps"], samples=16, pass_name="白模 Clay LOD2", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
+    render_pass(scene, os.path.join(args.out_dir, "_tmp_clay2"), os.path.join(args.out_dir, "clay_lod2.mp4"), args.ffmpeg, recipe["fps"], samples=16, pass_name="纯白白模 Clay LOD2", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
     p_idx += 1
 
     # 3. Optional Multi-LOD LOD0 pass

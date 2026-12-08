@@ -11,6 +11,7 @@ from typing import Optional
 from .agent_orchestrator import (
     AGENT_HUB,
     launch_mission_async,
+    launch_video_replication_async,
     process_batch_async,
     revise_job_async,
     run_existing_job_async,
@@ -54,9 +55,12 @@ from .queue_db import (
 from .web_ui_html import STUDIO_HTML
 
 VIDEO_PRIORITY = [
-    "compare_hud_vertical.mp4",
-    "clay_lod2.mp4",
+    "compare_pair_vertical.mp4",
+    "semantic_proxy.mp4",
     "target.mp4",
+    "clay_lod2.mp4",
+    "compare_clay_vertical.mp4",
+    "compare_hud_vertical.mp4",
     "clay_lod0_box.mp4",
     "aux_depth.mp4",
     "aux_normal.mp4",
@@ -501,7 +505,10 @@ class StudioHandler(BaseHTTPRequestHandler):
             b = (qs.get("batch") or [""])[0]
             jid = (qs.get("job_id") or [""])[0]
             fn = (qs.get("file") or [""])[0]
-            if any(".." in x or "/" in x for x in (b, jid, fn)) or fn not in ("ai_scene_code.py", "description.json", "qa_report.json"):
+            if any(".." in x or "/" in x for x in (b, jid, fn)) or fn not in (
+                "ai_scene_code.py", "description.json", "qa_report.json",
+                "WHITEBOX_ACCEPTANCE_CHECKLIST.md", "skeleton_4d.json",
+            ):
                 self._send_json({"ok": False, "error": "Forbidden file"}, code=403)
                 return
             jrec = get_job(jid) if jid else None
@@ -614,6 +621,33 @@ class StudioHandler(BaseHTTPRequestHandler):
                     engine=req_eng,
                     preferred_hdri_id=payload.get("preferred_hdri_id", "AUTO"),
                     master_scene_id=payload.get("master_scene_id", "AUTO"),
+                )
+                self._send_json(res)
+
+            elif parsed.path == "/api/video2clay/run":
+                import base64 as _b64
+                src_path = (payload.get("video_path") or "").strip()
+                if not src_path and payload.get("data_b64"):
+                    up_dir = os.path.join(OUTPUTS_DIR, "_ref_uploads")
+                    os.makedirs(up_dir, exist_ok=True)
+                    raw_fn = os.path.basename(payload.get("filename") or "ref_video.mp4")
+                    safe_fn = "".join(c if c.isalnum() or c in "._-" else "_" for c in raw_fn)
+                    if not safe_fn.lower().endswith((".mp4", ".mov", ".mkv", ".webm")):
+                        safe_fn += ".mp4"
+                    src_path = os.path.join(up_dir, f"{int(time.time())}_{safe_fn}")
+                    with open(src_path, "wb") as wf:
+                        wf.write(_b64.b64decode(payload["data_b64"]))
+                if not src_path or not os.path.isfile(src_path):
+                    self._send_json({"ok": False, "error": "请上传参考视频（.mp4/.mov）或提供有效的本地视频绝对路径"}, code=400)
+                    return
+                res = launch_video_replication_async(
+                    video_path=src_path,
+                    batch_name=(payload.get("batch_name") or "WB_VIDEO_REPLIC").strip(),
+                    fps=max(12, min(30, int(payload.get("fps", 24)))),
+                    max_width=max(480, min(1280, int(payload.get("max_width", 960)))),
+                    max_duration_sec=max(1.5, min(12.0, float(payload.get("max_duration_sec", 5.0)))),
+                    crop_top_half=bool(payload.get("crop_top_half", False)),
+                    engine=(payload.get("engine") or "BLENDER_EEVEE").strip(),
                 )
                 self._send_json(res)
 
