@@ -780,6 +780,23 @@ class SceneSDK:
         imported = [o for o in bpy.data.objects if o not in before]
         root = self.empty(name, loc=(0, 0, 0))
         meshes = [o for o in imported if o.type == "MESH"]
+        # Auto-decimate ultra-heavy static scanned foliage/props (>15k polys) once at load for 10x faster Cycles BVH sync!
+        for m in meshes:
+            try:
+                n_poly = len(m.data.polygons) if (m.data and hasattr(m.data, "polygons")) else 0
+                if n_poly > 15000 and not any(mod.type == "ARMATURE" for mod in m.modifiers):
+                    mod = m.modifiers.new(name="AURA_AutoDecimate", type="DECIMATE")
+                    mod.ratio = max(0.08, min(0.35, 12000.0 / float(n_poly)))
+                    bpy.context.view_layer.update()
+                    dg = bpy.context.evaluated_depsgraph_get()
+                    me_eval = bpy.data.meshes.new_from_object(m.evaluated_get(dg))
+                    old_me = m.data
+                    m.modifiers.remove(mod)
+                    m.data = me_eval
+                    if old_me.users == 0:
+                        bpy.data.meshes.remove(old_me)
+            except Exception:
+                pass
         for o in imported:
             if o.parent is None:
                 o.parent = root
@@ -1456,14 +1473,92 @@ def main():
         except Exception:
             pass
 
-    # 2. Pure White Studio AO Clay LOD2 pass (preserves flush cyan orientation stripes on Head & Chest!)
+    # 2. Pure White Studio AO Clay LOD2 pass (+ simultaneous 0-extra-pass Depth & Normal AOVs on Cycles!)
     clay_mat = make_clay_mat()
     setup_base_lighting(recipe.get("lighting", {}), is_clay=True)
     override_all_mesh_mats(clay_mat, preserve_clay_stripes=True)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(args.out_dir, "scene_clay.blend"), compress=True)
     clay_samples = 8 if (scene.render.engine == "CYCLES" and is_wb_v10) else 8
-    render_pass(scene, os.path.join(args.out_dir, "_tmp_clay2"), os.path.join(args.out_dir, "clay_lod2.mp4"), args.ffmpeg, recipe["fps"], samples=clay_samples, pass_name="纯白白模 Clay LOD2", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
+
+    gt_bundled = False
+    tmp_depth_dir = os.path.join(args.out_dir, "_tmp_depth")
+    tmp_normal_dir = os.path.join(args.out_dir, "_tmp_normal")
+    if inc_gt and scene.render.engine == "CYCLES" and hasattr(scene, "use_nodes"):
+        try:
+            os.makedirs(tmp_depth_dir, exist_ok=True)
+            os.makedirs(tmp_normal_dir, exist_ok=True)
+            vl = bpy.context.view_layer
+            vl.use_pass_z = True
+            vl.use_pass_normal = True
+            scene.use_nodes = True
+            nt = scene.node_tree
+            nt.nodes.clear()
+            rl = nt.nodes.new("CompositorNodeRLayers")
+            comp = nt.nodes.new("CompositorNodeComposite")
+            nt.links.new(rl.outputs["Image"], comp.inputs["Image"])
+
+            # Depth AOV: Map 1.0m..26.0m -> 1.0..0.0 grayscale PNG
+            mr = nt.nodes.new("CompositorNodeMapRange")
+            mr.use_clamp = True
+            mr.inputs["From Min"].default_value = 1.0
+            mr.inputs["From Max"].default_value = 26.0
+            mr.inputs["To Min"].default_value = 1.0
+            mr.inputs["To Max"].default_value = 0.0
+            nt.links.new(rl.outputs["Depth"], mr.inputs["Value"])
+            fo_d = nt.nodes.new("CompositorNodeOutputFile")
+            fo_d.base_path = tmp_depth_dir
+            fo_d.format.file_format = "PNG"
+            fo_d.format.color_mode = "BW"
+            fo_d.file_slots[0].path = "frame_"
+            nt.links.new(mr.outputs["Value"], fo_d.inputs[0])
+
+            # World Normal AOV: (Normal * 0.5) + 0.5 -> RGB PNG
+            m_mul = nt.nodes.new("CompositorNodeMixRGB")
+            m_mul.blend_type = "MULTIPLY"
+            m_mul.inputs[0].default_value = 1.0
+            m_mul.inputs[2].default_value = (0.5, 0.5, 0.5, 1.0)
+            nt.links.new(rl.outputs["Normal"], m_mul.inputs[1])
+            m_add = nt.nodes.new("CompositorNodeMixRGB")
+            m_add.blend_type = "ADD"
+            m_add.inputs[0].default_value = 1.0
+            m_add.inputs[2].default_value = (0.5, 0.5, 0.5, 1.0)
+            nt.links.new(m_mul.outputs["Image"], m_add.inputs[1])
+            fo_n = nt.nodes.new("CompositorNodeOutputFile")
+            fo_n.base_path = tmp_normal_dir
+            fo_n.format.file_format = "PNG"
+            fo_n.format.color_mode = "RGB"
+            fo_n.file_slots[0].path = "frame_"
+            nt.links.new(m_add.outputs["Image"], fo_n.inputs[0])
+            gt_bundled = True
+            print("[SINGLE_PASS_GT] Bundled Depth + Normal AOVs into Clay pass (saving 2 full passes!)", flush=True)
+        except Exception as exc:
+            print(f"[SINGLE_PASS_GT] Fallback to separate GT passes ({exc})", flush=True)
+            scene.use_nodes = False
+            gt_bundled = False
+
+    render_pass(scene, os.path.join(args.out_dir, "_tmp_clay2"), os.path.join(args.out_dir, "clay_lod2.mp4"), args.ffmpeg, recipe["fps"], samples=clay_samples, pass_name="纯白白模 Clay LOD2 (+Depth/Normal)", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
     p_idx += 1
+
+    if gt_bundled:
+        scene.use_nodes = False
+        d_ok = os.path.isfile(os.path.join(tmp_depth_dir, "frame_0001.png"))
+        n_ok = os.path.isfile(os.path.join(tmp_normal_dir, "frame_0001.png"))
+        if d_ok and n_ok:
+            fps = int(recipe["fps"])
+            for src_dir, dst_mp4 in ((tmp_depth_dir, "aux_depth.mp4"), (tmp_normal_dir, "aux_normal.mp4")):
+                subprocess.check_call([
+                    args.ffmpeg, "-y", "-v", "error", "-framerate", str(fps),
+                    "-i", os.path.join(src_dir, "frame_%04d.png"),
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "fast",
+                    "-g", str(fps), "-keyint_min", str(fps), "-movflags", "+faststart",
+                    "-r", str(fps), os.path.join(args.out_dir, dst_mp4),
+                ])
+                shutil.rmtree(src_dir, ignore_errors=True)
+            inc_gt = False  # Already encoded both Depth + Normal in 0 extra render passes!
+            p_idx += 2
+        else:
+            shutil.rmtree(tmp_depth_dir, ignore_errors=True)
+            shutil.rmtree(tmp_normal_dir, ignore_errors=True)
 
     # 3. Optional Multi-LOD LOD0 pass
     if inc_lod:
@@ -1475,7 +1570,7 @@ def main():
         for o in hidden:
             o.hide_render = False
 
-    # 4. Optional World-Model 4D Depth + Normal passes (headless Colab safe: stay on 1-sample Cycles when engine=CYCLES!)
+    # 4. Fallback World-Model 4D Depth + Normal passes (when not bundled in single pass)
     if inc_gt:
         prev_eng = scene.render.engine
         scene.view_settings.view_transform = "Raw"
