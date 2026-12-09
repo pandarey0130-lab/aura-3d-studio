@@ -348,7 +348,7 @@ def run_single_clip(job_id: str, batch_name: str, recipe: dict, code: str) -> Tu
         "--python", AI_RUNNER_SCRIPT,
         "--", "--recipe", recipe_path, "--scene-code", code_path, "--out-dir", out_dir, "--ffmpeg", find_ffmpeg(),
     ]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=300)
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=600)
     elapsed = round(time.time() - t0, 2)
 
     if proc.returncode != 0 or not os.path.isfile(os.path.join(out_dir, "semantic_proxy.mp4")):
@@ -509,7 +509,10 @@ def main():
                 write_batch_summary(args.batch, len(plan_items), done_results)
 
     sm = write_batch_summary(args.batch, len(plan_items), done_results)
-    print(f"[BATCH_100] COMPLETE! {len(done_results)}/{len(plan_items)} processed -> {sm}", flush=True)
+    passed_cnt = sum(1 for _, ok, _, _ in done_results if ok)
+    print(f"[BATCH_100] COMPLETE! {passed_cnt}/{len(plan_items)} passed -> {sm}", flush=True)
+    if args.indices.strip() and passed_cnt < len(plan_items):
+        sys.exit(1)
 
 
 if __name__ == "__main__":
