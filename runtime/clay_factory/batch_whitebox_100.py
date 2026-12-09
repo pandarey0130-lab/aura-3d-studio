@@ -309,7 +309,7 @@ def _street_props_block(var_idx: int, twilight: bool = False) -> str:
     _opt_prop(sdk, "outdoor_table_chair_set_01_1k.gltf", "REF_CafeTable", ({cafe_x:.2f}, 5.10, 0.13), 0.88, (0.0, 0.0, math.radians(16.0)), "table")
     _opt_prop(sdk, "street_lamp_01_1k.gltf", "REF_Lamp_L", (-3.15, 3.05, 0.13), 3.95, (0.0, 0.0, 0.0), "prop")
     _opt_prop(sdk, "street_lamp_01_1k.gltf", "REF_Lamp_R", (4.80, 3.05, 0.13), 3.95, (0.0, 0.0, math.radians(180.0)), "prop")
-    _opt_prop(sdk, "jacaranda_tree_1k.gltf", "REF_Tree_L", (-6.20, 4.75, 0.13), 5.20, (0.0, 0.0, math.radians(20.0 + {var_idx*7})), "tree")
+    _opt_prop(sdk, "tree_small_02_1k.gltf", "REF_Tree_L", (-6.20, 4.75, 0.13), 5.00, (0.0, 0.0, math.radians(20.0 + {var_idx*7})), "tree")
     _opt_prop(sdk, "tree_small_02_1k.gltf", "REF_Tree_R", (6.15, 5.10, 0.13), 4.40, (0.0, 0.0, math.radians(-18.0)), "tree")
     _opt_prop(sdk, "metal_trash_can_1k.gltf", "REF_TrashCan", (-2.30, 3.30, 0.13), 0.82, (0.0, 0.0, 0.0), "prop")
     _opt_prop(sdk, "potted_plant_02_1k.gltf", "REF_Plant", (-2.25, 6.25, 0.13), 1.25, (0.0, 0.0, 0.0), "tree")
@@ -524,7 +524,7 @@ def run_single_clip(job_id: str, batch_name: str, recipe: dict, code: str) -> Tu
         "--python", AI_RUNNER_SCRIPT,
         "--", "--recipe", recipe_path, "--scene-code", code_path, "--out-dir", out_dir, "--ffmpeg", ff,
     ]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=600)
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=900)
     elapsed = round(time.time() - t0, 2)
 
     if proc.returncode != 0 or not os.path.isfile(os.path.join(out_dir, "clay_lod2.mp4")):
