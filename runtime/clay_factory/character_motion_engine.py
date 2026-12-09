@@ -217,12 +217,23 @@ def make_semantic_material(role: str, stripe_bounds: Optional[Tuple[float, float
         return existing
     m = bpy.data.materials.new(key)
     m.use_nodes = True
-    bsdf = m.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = (rgb[0], rgb[1], rgb[2], 1.0)
+    nt = m.node_tree
+    bsdf = nt.nodes.get("Principled BSDF")
+    # Crisp volumetric AO crevice shading so rigged humans & scanned environments pop cleanly
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 8
+    ao.inputs["Distance"].default_value = 0.35
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].position = 0.15
+    ramp.color_ramp.elements[0].color = (rgb[0] * 0.56, rgb[1] * 0.56, rgb[2] * 0.58, 1.0)
+    ramp.color_ramp.elements[1].position = 0.85
+    ramp.color_ramp.elements[1].color = (rgb[0], rgb[1], rgb[2], 1.0)
+    nt.links.new(ao.outputs["AO"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
     bsdf.inputs["Metallic"].default_value = 0.0
-    bsdf.inputs["Roughness"].default_value = 0.78
+    bsdf.inputs["Roughness"].default_value = 0.72
     if "Specular IOR Level" in bsdf.inputs:
-        bsdf.inputs["Specular IOR Level"].default_value = 0.22
+        bsdf.inputs["Specular IOR Level"].default_value = 0.24
     return m
 
 

@@ -702,11 +702,58 @@ STUDIO_HTML = r"""<!DOCTYPE html>
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); display: none; max-width: 460px;
   }
 
+  /* ==================== AURA 3.0 GUIDED 3-MODE COMPOSER ==================== */
+  .step-num {
+    width: 19px; height: 19px; border-radius: 6px; font-size: 11px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: var(--surface-3); color: var(--text-2); border: 1px solid var(--border); flex-shrink: 0;
+  }
+  .nav-btn.active .step-num { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .mode-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+  .mode-card {
+    text-align: left; padding: 11px 13px; border-radius: var(--r-md); cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface-2); transition: .15s;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .mode-card:hover { border-color: var(--border-strong); background: var(--surface-3); }
+  .mode-card.active {
+    border-color: var(--accent); background: linear-gradient(135deg, rgba(99,102,241,0.16), rgba(99,102,241,0.04));
+    box-shadow: 0 0 0 1px rgba(99,102,241,0.28);
+  }
+  .mode-card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .mode-card-title { font-size: 13px; font-weight: 700; color: var(--text); }
+  .mode-card-tag {
+    font-size: 10px; font-weight: 600; padding: 1.5px 6px; border-radius: 99px;
+    background: var(--surface-3); color: var(--text-3);
+  }
+  .mode-card.active .mode-card-tag { background: var(--accent-soft); color: var(--accent-2); }
+  .mode-card-desc { font-size: 11.5px; color: var(--text-3); line-height: 1.4; }
+  .mode-pane { display: none; }
+  .mode-pane.active { display: block; }
+  .node-sync-badge {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600;
+    padding: 5px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border);
+    color: var(--text-2); white-space: nowrap;
+  }
+  .node-sync-badge b { color: var(--text); }
+  .flow-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 9px 14px; border-radius: var(--r-md); background: var(--surface-2);
+    border: 1px solid var(--border); margin-bottom: 12px; font-size: 12px; color: var(--text-2);
+  }
+  .flow-steps { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .flow-step {
+    display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 99px;
+    background: var(--surface-3); color: var(--text-3); font-size: 11.5px; font-weight: 600;
+  }
+  .flow-step.cur { background: var(--accent-soft); color: var(--accent-2); }
+  .flow-step.done { background: var(--green-soft); color: var(--green); }
+
   @media (max-width: 1180px) {
     .studio-split, .sr-shell, .sr-shell.queue-collapsed { grid-template-columns: 1fr; max-height: none; }
     .sr-queue, .sr-stage, .sr-inspector { max-height: none; }
     .agent-rail { grid-template-columns: repeat(3, 1fr); }
-    .hw-grid, .pack-grid { grid-template-columns: repeat(2, 1fr); }
+    .hw-grid, .pack-grid, .mode-cards { grid-template-columns: repeat(2, 1fr); }
     .metrics-bar { grid-template-columns: repeat(3, 1fr); }
   }
 </style>
@@ -723,23 +770,27 @@ STUDIO_HTML = r"""<!DOCTYPE html>
       </div>
     </div>
 
-    <div class="nav-group-lbl">工作台</div>
+    <div class="nav-group-lbl">标准生产流（3步）</div>
     <div class="nav-list">
       <button class="nav-btn active" onclick="switchView('prod', this)">
-        <span class="l"><span data-ic="sparkles"></span>创作中控</span>
+        <span class="l"><span class="step-num">1</span>下达任务</span>
         <span class="nav-pill" id="pillActive">待命</span>
       </button>
       <button class="nav-btn" onclick="switchView('review', this)">
-        <span class="l"><span data-ic="film"></span>审片室</span>
+        <span class="l"><span class="step-num">2</span>极速审片</span>
         <span class="nav-pill" id="pillReview">0</span>
       </button>
-      <button class="nav-btn" onclick="switchView('assets', this)">
-        <span class="l"><span data-ic="cube"></span>3D 资产库</span>
-        <span class="nav-pill" id="pillAssets">0</span>
-      </button>
       <button class="nav-btn" onclick="switchView('batches', this)">
-        <span class="l"><span data-ic="layers"></span>交付中心</span>
+        <span class="l"><span class="step-num">3</span>批次交付</span>
         <span class="nav-pill" id="pillApproved">0</span>
+      </button>
+    </div>
+
+    <div class="nav-group-lbl" style="margin-top:12px;">资产管理</div>
+    <div class="nav-list">
+      <button class="nav-btn" onclick="switchView('assets', this)">
+        <span class="l"><span data-ic="cube"></span>3D 角色与资产库</span>
+        <span class="nav-pill" id="pillAssets">0</span>
       </button>
     </div>
 
@@ -786,70 +837,93 @@ STUDIO_HTML = r"""<!DOCTYPE html>
 
     <!-- Main Scrollable Canvas -->
     <main>
-      <!-- ==================== 1. PRODUCTION STUDIO ==================== -->
+      <!-- ==================== 1. PRODUCTION STUDIO (GUIDED 3-STEP DISPATCH) ==================== -->
       <section id="view-prod" class="view active">
         <!-- Single-row Compact Metrics Strip -->
         <div class="metrics-bar" id="kpiStrip"></div>
 
-        <!-- Hero Director Prompt Composer -->
+        <!-- Guided 3-Mode Command Composer -->
         <div class="composer-shell">
-          <div class="composer-top">
-            <span data-ic="sparkles" style="color:var(--accent-2);"></span>
-            <input id="missionBrief" type="text"
-              value="复古贵族书房电影级世界模型样本：加载复古贵族书房母场景，保持暖调影棚自然光，相机在前半球安全距离围绕桌面国际象棋、罗马雕像与黄铜提灯执行 45 度电影滑轨缓入缓出推镜"
-              placeholder="输入自然语言导演指令，自动调用母场景 / 真实扫描 CC0 模型与 6-Agent 协同生成..." />
-            <button class="btn btn-primary" id="btnLaunch" onclick="launchMission()"><span data-ic="play"></span>本地开始生产</button>
-            <button class="btn btn-danger" id="btnStop" onclick="stopMission()" style="display:none;"><span data-ic="stop"></span>中止</button>
+          <div class="mode-cards" id="prodModeCards">
+            <button class="mode-card active" data-pm="mocap" onclick="setProdMode('mocap')">
+              <div class="mode-card-top"><span class="mode-card-title">① 动捕人物白模</span><span class="mode-card-tag">推荐 · 65骨骼</span></div>
+              <div class="mode-card-desc">真实 65 骨骼人物动捕 + CC0 扫描实景，同步输出写实成片 / 纯白 AO 白模 / 语义分色白模</div>
+            </button>
+            <button class="mode-card" data-pm="v2w" onclick="setProdMode('v2w')">
+              <div class="mode-card-top"><span class="mode-card-title">② 实拍视频反推</span><span class="mode-card-tag">MP4 / MOV</span></div>
+              <div class="mode-card-desc">上传客户样片或实拍视频，自动提取人物骨架与相机视角，反推对齐白模</div>
+            </button>
+            <button class="mode-card" data-pm="scene" onclick="setProdMode('scene')">
+              <div class="mode-card-top"><span class="mode-card-title">③ 场景 / 静物白模</span><span class="mode-card-tag">母场景直出</span></div>
+              <div class="mode-card-desc">基于已校验 CC0 室内外母场景与电影运镜，批量生成高一致性白模与深度/法线</div>
+            </button>
           </div>
-          <div class="composer-bar">
-            <div class="chip-row">
-              <button class="chip" style="border-color:rgba(99,102,241,0.45);color:var(--accent-2);" onclick="usePreset('白模视频复刻双人动作场景：车库前停放一辆敞篷车，蓝色 L3 关节人物手提公文包从右侧自然步行穿过画面前景，红色 L2 关节人物坐在车内抬头左右张望，背景搭配粉色车库门与两棵分叉树干，定向日光产生清晰阴影', 'NONE')">车库双人动作白模</button>
-              <button class="chip" style="border-color:rgba(99,102,241,0.45);color:var(--accent-2);" onclick="usePreset('街头人物动作白模：蓝色 L3 人物沿街区慢跑穿过画面，红色 L3 人物在路边挥手致意，搭配街景建筑与分叉行道树，24fps 流畅人物动作与贴面双朝向条清晰可读', 'NONE')">街头慢跑与挥手</button>
-              <button class="chip" style="border-color:rgba(99,102,241,0.45);color:var(--accent-2);" onclick="usePreset('双人拳击动作白模训练样本：室内影棚场景中蓝色 L3 与红色 L3 人物对立出拳直拳勾拳组合动作，贴面头胸双朝向条清晰，前半球平滑横移跟拍', 'NONE')">双人拳击动作</button>
-              <button class="chip" onclick="usePreset('复古贵族书房电影级世界模型样本：加载复古贵族书房母场景，保持暖调影棚自然光，相机在前半球安全距离围绕桌面国际象棋、罗马雕像与黄铜提灯执行 45 度电影滑轨缓入缓出推镜', 'MASTER_SCENE_GRAND_STUDY')">贵族书房</button>
-              <button class="chip" onclick="usePreset('阳光橡木现代客厅电影级世界模型样本：加载阳光橡木客厅母场景，突出柔和窗光下的布艺沙发、茶几茶具与复古莱卡摄影机，前半球 50 度舒缓电影滑轨推镜', 'MASTER_SCENE_SUNLIT_LOFT')">橡木客厅</button>
-              <button class="chip" onclick="usePreset('欧洲街角露天咖啡庭院电影级世界模型样本：加载露天咖啡庭院母场景，搭配黄金时刻通透天空 HDRI，展现玻璃橱窗立面、露天桌椅与树影纵深，45 度舒缓侧移', 'MASTER_SCENE_CAFE_COURTYARD')">街角咖啡厅</button>
+
+          <!-- Mode 1 & Mode 3: Natural Language + Presets + Unified Node Dispatch -->
+          <div class="mode-pane active" id="panePrompt">
+            <div class="composer-top">
+              <span data-ic="sparkles" style="color:var(--accent-2);"></span>
+              <input id="missionBrief" type="text"
+                value="65骨骼真动捕街景白模：使用 Soldier.glb 执行真实 Walk 步行穿过欧洲街景，Michelle.glb 在咖啡馆人行道挥手互动，加载真实扫描停车、咖啡车、路灯与行道树，35mm 电影斜角平滑跟拍，同步输出写实成片、纯白 AO 白模与语义分色白模"
+                placeholder="用一句话描述想要的白模镜头（角色动作 + 场景 + 运镜），或直接点下方快捷模板..." />
+              <button class="btn btn-primary" id="btnLaunch" onclick="launchMission()"><span data-ic="play"></span>开始生产</button>
+              <button class="btn btn-danger" id="btnStop" onclick="stopMission()" style="display:none;"><span data-ic="stop"></span>中止</button>
             </div>
-            <div class="param-row">
-              <label class="param-pill">节点<select id="mTargetNode"><option value="local">本地主机</option></select></label>
-              <label class="param-pill">母场景<select id="mMasterScene"><option value="AUTO" selected>自动匹配 (.blend)</option><option value="NONE">自由拼装</option></select></label>
-              <label class="param-pill">画幅<select id="mRes"><option value="640x360">360p 极速</option><option value="1280x720" selected>720p HD</option><option value="1920x1080">1080p FHD</option></select></label>
-              <label class="param-pill">时长<select id="mDur"><option value="1.5">1.5s</option><option value="2.0" selected>2.0s</option><option value="4.0">4.0s</option><option value="5.0">5.0s</option></select></label>
-              <label class="param-pill">引擎<select id="mEngine"><option value="BLENDER_EEVEE" selected>EEVEE</option><option value="CYCLES">Cycles 光追</option></select></label>
-              <button class="btn btn-sm" style="border-color:rgba(99,102,241,0.45);color:var(--accent-2);" onclick="document.getElementById('v2wDrawer').classList.toggle('open')"><span data-ic="film"></span>实拍反推白模</button>
-              <button class="btn btn-sm btn-ghost" onclick="document.getElementById('advParams').classList.toggle('open')">更多</button>
+            <div class="composer-bar">
+              <div class="chip-row" id="presetChipsMocap">
+                <button class="chip" style="border-color:rgba(99,102,241,0.45);color:var(--accent-2);" onclick="usePreset('65骨骼真动捕街景白模：使用 Soldier.glb 执行真实 Walk 步行穿过欧洲街景，Michelle.glb 在咖啡馆人行道挥手互动，加载真实扫描停车、咖啡车、路灯与行道树，35mm 电影斜角平滑跟拍', 'NONE')">街景双人动捕（旗舰）</button>
+                <button class="chip" onclick="usePreset('65骨骼真动捕奔跑镜头：Soldier.glb 沿城市道路快速 Run 奔跑穿过画面，搭配真实扫描街灯、行道树与停放车辆，35mm 低机位侧向跟拍，零滑步零穿模', 'NONE')">城市街区奔跑跟拍</button>
+                <button class="chip" onclick="usePreset('影棚人物姿态白模：Xbot.glb 与 Michelle.glb 在柔光影棚内自然站立点头交流（agree/idle 动作），35mm 中景缓推，输出纯白 AO 白模与 4D 骨骼轨迹', 'NONE')">影棚双人交流姿态</button>
+              </div>
+              <div class="chip-row" id="presetChipsScene" style="display:none;">
+                <button class="chip" onclick="usePreset('复古贵族书房电影级白模样本：加载复古贵族书房母场景，保持暖调影棚自然光，相机在前半球安全距离围绕桌面国际象棋、罗马雕像与黄铜提灯执行 45 度电影滑轨推镜', 'MASTER_SCENE_GRAND_STUDY')">贵族书房母场景</button>
+                <button class="chip" onclick="usePreset('阳光橡木现代客厅电影级白模样本：加载阳光橡木客厅母场景，突出柔和窗光下的布艺沙发、茶几茶具与复古莱卡摄影机，前半球 50 度舒缓电影滑轨推镜', 'MASTER_SCENE_SUNLIT_LOFT')">橡木客厅母场景</button>
+                <button class="chip" onclick="usePreset('欧洲街角露天咖啡庭院电影级白模样本：加载露天咖啡庭院母场景，搭配黄金时刻通透天空 HDRI，展现玻璃橱窗立面、露天桌椅与树影纵深，45 度舒缓侧移', 'MASTER_SCENE_CAFE_COURTYARD')">街角咖啡厅母场景</button>
+              </div>
+              <div class="param-row">
+                <span class="node-sync-badge" title="点击顶部集群节点即可切换执行算力">算力 <b id="syncNodeTxt">本地主机</b></span>
+                <select id="mTargetNode" style="display:none;"><option value="local">本地主机</option></select>
+                <label class="param-pill">画幅<select id="mRes"><option value="640x360">360p 预览</option><option value="1280x720" selected>720p 标准</option><option value="1920x1080">1080p 高清</option></select></label>
+                <label class="param-pill">时长<select id="mDur"><option value="2.0" selected>2.0s</option><option value="3.0">3.0s</option><option value="4.0">4.0s</option><option value="5.0">5.0s</option></select></label>
+                <label class="param-pill">数量<select id="mCount"><option value="1" selected>1 条</option><option value="2">2 条</option><option value="3">3 条</option><option value="5">5 条</option></select></label>
+                <button class="btn btn-sm btn-ghost" onclick="document.getElementById('advParams').classList.toggle('open')">高级参数</button>
+              </div>
+            </div>
+            <div class="adv-params" id="advParams">
+              <label class="param-pill">母场景<select id="mMasterScene"><option value="NONE" selected>自由拼装（动捕推荐）</option><option value="AUTO">自动匹配 (.blend)</option></select></label>
+              <label class="param-pill">引擎<select id="mEngine"><option value="BLENDER_EEVEE" selected>EEVEE 极速</option><option value="CYCLES">Cycles 光追</option></select></label>
+              <label class="param-pill">批次名<input id="mBatch" value="WM_AI_STUDIO" style="width:120px;" /></label>
+              <label class="param-pill">天空 HDRI<select id="mHdri"><option value="AUTO" selected>自动匹配资产库</option></select></label>
             </div>
           </div>
-          <div class="adv-params" id="v2wDrawer">
-            <span style="font-size:11.5px;font-weight:600;color:var(--accent-2);white-space:nowrap;">Route 2 · 实拍视频反推 3D 人物白模 (V1.0)</span>
-            <input type="file" id="v2wFile" accept=".mp4,.mov,.mkv,.webm" style="font-size:11.5px;color:var(--text-2);max-width:210px;" />
-            <label class="param-pill">帧率<select id="v2wFps"><option value="24" selected>24fps</option><option value="30">30fps</option></select></label>
-            <label class="param-pill">最大时长<select id="v2wDur"><option value="4.0">4s</option><option value="5.0" selected>5s</option><option value="8.0">8s</option></select></label>
-            <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-2);cursor:pointer;white-space:nowrap;"><input type="checkbox" id="v2wCropTop" /> 仅取上半画面</label>
-            <button class="btn btn-primary btn-sm" id="btnV2W" onclick="launchVideoReplication()"><span data-ic="sparkles"></span>开始实拍反推</button>
-          </div>
-          <div class="adv-params" id="advParams">
-            <label class="param-pill">批次<input id="mBatch" value="WM_AI_STUDIO" style="width:120px;" /></label>
-            <label class="param-pill">数量<select id="mCount"><option value="1" selected>1 条</option><option value="2">2 条</option><option value="3">3 条</option><option value="5">5 条</option></select></label>
-            <label class="param-pill">天空 HDRI<select id="mHdri"><option value="AUTO" selected>自动匹配资产库</option></select></label>
+
+          <!-- Mode 2: Direct Real Video-to-Whitebox Replication -->
+          <div class="mode-pane" id="paneV2W">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 2px;">
+              <input type="file" id="v2wFile" accept=".mp4,.mov,.mkv,.webm" style="font-size:12px;color:var(--text);flex:1;min-width:220px;padding:7px 10px;border:1px dashed var(--border-strong);border-radius:8px;background:var(--surface-2);" />
+              <label class="param-pill">帧率<select id="v2wFps"><option value="24" selected>24fps</option><option value="30">30fps</option></select></label>
+              <label class="param-pill">截取时长<select id="v2wDur"><option value="3.0">3s</option><option value="5.0" selected>5s</option><option value="8.0">8s</option></select></label>
+              <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text-2);cursor:pointer;white-space:nowrap;"><input type="checkbox" id="v2wCropTop" /> 上下分屏样片（仅取上半实拍）</label>
+              <button class="btn btn-primary" id="btnV2W" onclick="launchVideoReplication()"><span data-ic="sparkles"></span>上传并开始反推</button>
+            </div>
           </div>
         </div>
 
         <!-- Sleek 6-Agent Horizontal Stepper -->
         <div class="agent-rail" id="agentStrip"></div>
 
-        <!-- Primary 2-Column Cinema Workspace (Video Stage Left + Activity Stream Right) -->
+        <!-- Primary 2-Column Cinema Workspace (Latest Result Preview Left + Live Log Right) -->
         <div class="studio-split">
           <div class="panel">
             <div class="panel-head">
-              <span class="panel-title"><span data-ic="film"></span>6 通道成片监视器</span>
+              <span class="panel-title"><span data-ic="film"></span>最新产出速览</span>
               <div style="display:flex;gap:6px;">
-                <button class="btn btn-sm" onclick="openJobFile(latestJob,'ai_scene_code.py')"><span data-ic="code"></span>3D 源码</button>
-                <button class="btn btn-sm" onclick="openJobFile(latestJob,'description.json')"><span data-ic="tag"></span>双语标注</button>
+                <button class="btn btn-success btn-sm" onclick="goReviewLatest()"><span data-ic="film"></span>进入极速审片 →</button>
+                <button class="btn btn-sm" onclick="openJobFile(latestJob,'ai_scene_code.py')"><span data-ic="code"></span>源码</button>
               </div>
             </div>
             <div class="cinema-box">
-              <video id="prodVideo" controls autoplay loop muted playsinline preload="auto"></video>
+              <video id="prodVideo" controls autoplay loop muted playsinline preload="metadata"></video>
             </div>
             <div class="seg-bar" id="prodChannels"></div>
             <div class="critic-strip" id="prodCritic"></div>
@@ -857,8 +931,8 @@ STUDIO_HTML = r"""<!DOCTYPE html>
 
           <div class="panel">
             <div class="panel-head">
-              <span class="panel-title"><span data-ic="code"></span>Agent 实时执行与自愈流</span>
-              <span id="runTag" style="font-size:11.5px;color:var(--text-3);">SQLite 持久化</span>
+              <span class="panel-title"><span data-ic="code"></span>实时任务执行流</span>
+              <span id="runTag" style="font-size:11.5px;color:var(--text-3);">就绪</span>
             </div>
             <div class="feed-box" id="agentFeed"></div>
           </div>
@@ -1259,7 +1333,35 @@ function toggleHwDrawer() {
   document.getElementById('hwDrawer').classList.toggle('open');
 }
 
+let activeViewId = 'prod';
+let _revRafId = 0;
+
+function setProdMode(mode) {
+  document.querySelectorAll('#prodModeCards .mode-card').forEach(c => c.classList.toggle('active', c.dataset.pm === mode));
+  const panePrompt = document.getElementById('panePrompt');
+  const paneV2W = document.getElementById('paneV2W');
+  const cMocap = document.getElementById('presetChipsMocap');
+  const cScene = document.getElementById('presetChipsScene');
+  if (mode === 'v2w') {
+    panePrompt?.classList.remove('active');
+    paneV2W?.classList.add('active');
+  } else {
+    paneV2W?.classList.remove('active');
+    panePrompt?.classList.add('active');
+    if (cMocap) cMocap.style.display = mode === 'mocap' ? 'flex' : 'none';
+    if (cScene) cScene.style.display = mode === 'scene' ? 'flex' : 'none';
+    const ms = document.getElementById('mMasterScene');
+    if (ms) ms.value = mode === 'mocap' ? 'NONE' : 'AUTO';
+  }
+}
+
+function goReviewLatest() {
+  const navBtn = document.querySelectorAll('.nav-btn')[1];
+  switchView('review', navBtn, false);
+}
+
 function switchView(id, btn, keepBatchFilter = false) {
+  activeViewId = id;
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
   document.getElementById('view-' + id).classList.add('active');
@@ -1268,8 +1370,11 @@ function switchView(id, btn, keepBatchFilter = false) {
   const rv = document.getElementById('revVideo');
   const rvc = document.getElementById('revVideoCmp');
   if (pv) { if (id === 'prod' && pv.src) pv.play().catch(()=>{}); else pv.pause(); }
-  if (rv) { if (id === 'review' && rv.src) rv.play().catch(()=>{}); else rv.pause(); }
-  if (rvc) { if (id === 'review' && rvc.src && revViewMode !== 'single') rvc.play().catch(()=>{}); else rvc.pause(); }
+  if (id !== 'review') {
+    if (_revRafId) { cancelAnimationFrame(_revRafId); _revRafId = 0; }
+    if (rv) rv.pause();
+    if (rvc) rvc.pause();
+  }
   if (id === 'review') { if (!keepBatchFilter) revBatchFilter = ''; loadReview(true, false); }
   if (id === 'assets') loadAssets();
   if (id === 'batches') loadBatchesAndExports();
@@ -1293,8 +1398,10 @@ function selectNode(nid) {
     const node = (clusterState?.nodes || []).find(n => n.node_id === nid);
     const eng = document.getElementById('mEngine');
     if (eng && node?.telemetry?.default_engine) eng.value = node.telemetry.default_engine;
+    const stxt = document.getElementById('syncNodeTxt');
+    if (stxt && node) stxt.textContent = node.is_local ? '本地主机' : node.name.replace(/^Colab\s*·\s*/,'Colab ');
   }
-  pollAll();
+  pollAll(true);
 }
 
 function openAddNodeModal() {
@@ -1426,7 +1533,12 @@ async function pollCluster() {
   }
 }
 
-async function pollAll() {
+let _lastPollTs = 0;
+async function pollAll(force = false) {
+  const now = Date.now();
+  // While user is reviewing video in Screening Room, throttle background polling to 8s so video stays 60fps butter-smooth!
+  if (!force && activeViewId === 'review' && (now - _lastPollTs) < 8000) return;
+  _lastPollTs = now;
   const [hub, ov, hw] = await Promise.all([
     fetch('/api/agents/state').then(r => r.json()),
     fetch('/api/overview').then(r => r.json()),
@@ -1439,7 +1551,7 @@ async function pollAll() {
     renderClusterBar({nodes: [{node_id:'local', name: hw.chip || 'Apple M4', is_local:true, online:true, telemetry: hw, agents: hub}]});
   }
   renderWorkspaceState(hub, ov, hw, clusterState);
-  pollCluster();
+  if (force || activeViewId !== 'review') pollCluster();
 }
 
 function renderWorkspaceState(hub, ov, hw, cl) {
@@ -1563,15 +1675,20 @@ function renderWorkspaceState(hub, ov, hw, cl) {
     ['单条均耗', ov.stats.avg_render_sec + 's'],
   ].map(([l, v]) => `<div class="metric-cell"><span class="lbl">${l}</span><span class="val">${v}</span></div>`).join('');
 
-  // Launch / Stop Buttons
-  const targetVal = document.getElementById('mTargetNode')?.value || 'local';
+  // Launch / Stop Buttons (synced cleanly with top Cluster Bar!)
+  const targetVal = document.getElementById('mTargetNode')?.value || selectedNodeId || 'local';
   const targetNodeObj = (cl?.nodes || []).find(n => n.node_id === targetVal);
   const targetBusy = targetNodeObj ? !!(targetNodeObj.agents?.running) : false;
-  const targetLbl = targetVal === 'auto' ? '自动调度生成' : (targetNodeObj && !targetNodeObj.is_local ? `派发至 ${targetNodeObj.name.replace(/^Colab\s*·\s*/,'Colab ')}` : '开始生成');
+  const shortNodeName = targetVal === 'auto' ? '自动调度' : (targetNodeObj && !targetNodeObj.is_local ? targetNodeObj.name.replace(/^Colab\s*·\s*/,'Colab ') : '本地主机');
+  const syncNodeEl = document.getElementById('syncNodeTxt');
+  if (syncNodeEl) syncNodeEl.textContent = shortNodeName + (targetBusy ? ' (渲染中)' : ' · 就绪');
+  const targetLbl = targetVal === 'auto' ? '自动调度生产' : `在${shortNodeName}开始生产`;
   document.getElementById('btnLaunch').disabled = targetBusy;
   document.getElementById('btnLaunch').innerHTML = ICONS.play + (targetBusy ? '执行中...' : targetLbl);
   document.getElementById('btnStop').style.display = viewHub.running ? 'inline-flex' : 'none';
-  document.getElementById('runTag').textContent = isRemoteView ? `实时同步自 ${activeNode.name}` : 'SQLite 持久化';
+  document.getElementById('runTag').textContent = isRemoteView ? `实时同步自 ${activeNode.name}` : '本地实时流';
+  // When user is actively watching video in Screening Room, skip unnecessary hidden prod-page DOM updates
+  if (activeViewId === 'review') return;
 
   // Sleek 6-Agent Horizontal Pipeline Rail
   const stText = { IDLE:'待命', WORKING:'运行', HEALING:'自愈', PASS:'完成', ERROR:'异常' };
@@ -1628,8 +1745,13 @@ function renderProdStage(job) {
     `<button class="seg-btn ${fn===prodCh?'active':''}" onclick="prodCh='${fn}';renderProdStage(latestJob)">${CH_NAMES[fn]||fn}</button>`
   ).join('');
   const v = document.getElementById('prodVideo');
-  v.src = `/video/${encodeURIComponent(job.batch_name)}/${encodeURIComponent(job.job_id)}/${encodeURIComponent(prodCh)}?t=${Date.now()}`;
-  if (document.getElementById('view-prod').classList.contains('active')) v.play().catch(()=>{});
+  const pVer = encodeURIComponent(String(job.updated_at || job.render_sec || '1'));
+  const pUrl = `/video/${encodeURIComponent(job.batch_name)}/${encodeURIComponent(job.job_id)}/${encodeURIComponent(prodCh)}?v=${pVer}`;
+  if (v.dataset.curUrl !== pUrl) {
+    v.dataset.curUrl = pUrl;
+    v.src = pUrl;
+  }
+  if (activeViewId === 'prod') v.play().catch(()=>{});
 
   const vlm = job.qa_report?.vlm_critic;
   const g = job.qa_report?.gates || {};
@@ -1920,11 +2042,11 @@ function renderRevStageMedia() {
   empty?.classList.remove('show');
 
   // If wipe/dual selected but we don't have >=2 matching 16:9 channels, degrade cleanly to single
-  const cmpCandidates = ['semantic_proxy.mp4', 'clay_lod2.mp4', 'aux_depth.mp4', 'aux_normal.mp4', 'clay_lod0_box.mp4'].filter(f => avail.includes(f));
+  const cmpCandidates = ['clay_lod2.mp4', 'semantic_proxy.mp4', 'aux_depth.mp4', 'aux_normal.mp4', 'clay_lod0_box.mp4'].filter(f => avail.includes(f));
   const canCompare = avail.includes('target.mp4') && cmpCandidates.length > 0;
   const effMode = (revViewMode !== 'single' && canCompare) ? revViewMode : 'single';
   if (!cmpCandidates.includes(revCmpCh) && cmpCandidates.length) revCmpCh = cmpCandidates[0];
-  if (!avail.includes(revCh)) revCh = avail.includes('compare_pair_vertical.mp4') ? 'compare_pair_vertical.mp4' : (avail.includes('target.mp4') ? 'target.mp4' : avail[0]);
+  if (!avail.includes(revCh)) revCh = avail.includes('compare_clay_vertical.mp4') ? 'compare_clay_vertical.mp4' : (avail.includes('compare_pair_vertical.mp4') ? 'compare_pair_vertical.mp4' : (avail.includes('target.mp4') ? 'target.mp4' : avail[0]));
 
   const isHud = effMode === 'single' && (revCh === 'compare_hud_vertical.mp4' || revCh === 'compare_pair_vertical.mp4' || revCh === 'compare_clay_vertical.mp4');
   vp.className = `sr-viewport mode-${isHud ? 'hud' : effMode}`;
@@ -1947,22 +2069,78 @@ function renderRevStageMedia() {
 
   const v1 = document.getElementById('revVideo');
   const v2 = document.getElementById('revVideoCmp');
-  const ts = Date.now();
-  const baseUrl = `/video/${encodeURIComponent(revCur.batch_name)}/${encodeURIComponent(revCur.job_id)}/${encodeURIComponent(baseFile)}?t=${ts}`;
-  v1.src = baseUrl;
+  // Stable cache-friendly version key (NEVER Date.now(), so instant RAM-cached switch!)
+  const ver = encodeURIComponent(String(revCur.updated_at || revCur.render_sec || '1'));
+  const baseUrl = `/video/${encodeURIComponent(revCur.batch_name)}/${encodeURIComponent(revCur.job_id)}/${encodeURIComponent(baseFile)}?v=${ver}`;
+  const cmpUrl = effMode !== 'single'
+    ? `/video/${encodeURIComponent(revCur.batch_name)}/${encodeURIComponent(revCur.job_id)}/${encodeURIComponent(revCmpCh)}?v=${ver}`
+    : '';
+
+  const myLoadToken = ++_revLoadToken;
+  v1.pause(); v2.pause();
+  if (v1.dataset.curUrl !== baseUrl) {
+    v1.dataset.curUrl = baseUrl;
+    v1.src = baseUrl;
+    v1.load();
+  } else {
+    v1.currentTime = 0;
+  }
   v1.playbackRate = revSpeed;
 
+  const waitReady = (v) => new Promise(res => {
+    if (v.readyState >= 2) return res();
+    let done = false;
+    const fin = () => { if (!done) { done = true; res(); } };
+    v.addEventListener('canplay', fin, {once: true});
+    v.addEventListener('loadeddata', fin, {once: true});
+    setTimeout(fin, 700);
+  });
+
   if (effMode !== 'single') {
-    const cmpUrl = `/video/${encodeURIComponent(revCur.batch_name)}/${encodeURIComponent(revCur.job_id)}/${encodeURIComponent(revCmpCh)}?t=${ts}`;
-    v2.src = cmpUrl;
+    if (v2.dataset.curUrl !== cmpUrl) {
+      v2.dataset.curUrl = cmpUrl;
+      v2.src = cmpUrl;
+      v2.load();
+    } else {
+      v2.currentTime = 0;
+    }
     v2.playbackRate = revSpeed;
-    v1.play().catch(()=>{});
-    v2.play().catch(()=>{});
+    Promise.all([waitReady(v1), waitReady(v2)]).then(() => {
+      if (myLoadToken !== _revLoadToken || activeViewId !== 'review') return;
+      v1.currentTime = 0; v2.currentTime = 0;
+      v1.play().catch(()=>{});
+      v2.play().catch(()=>{});
+      startRevRafLoop();
+    });
   } else {
-    v2.pause(); v2.removeAttribute('src'); v2.load();
-    v1.play().catch(()=>{});
+    v2.dataset.curUrl = '';
+    v2.removeAttribute('src');
+    v2.load();
+    waitReady(v1).then(() => {
+      if (myLoadToken !== _revLoadToken || activeViewId !== 'review') return;
+      v1.currentTime = 0;
+      v1.play().catch(()=>{});
+      startRevRafLoop();
+    });
   }
   document.getElementById('revPlayBtn').textContent = '暂停';
+}
+
+let _revLoadToken = 0;
+
+function startRevRafLoop() {
+  if (_revRafId) cancelAnimationFrame(_revRafId);
+  const tick = () => {
+    if (activeViewId !== 'review') { _revRafId = 0; return; }
+    updateRevTimecode();
+    const v1 = document.getElementById('revVideo');
+    if (v1 && !v1.paused) {
+      _revRafId = requestAnimationFrame(tick);
+    } else {
+      _revRafId = 0;
+    }
+  };
+  _revRafId = requestAnimationFrame(tick);
 }
 
 function toggleRevPlay() {
@@ -1970,12 +2148,19 @@ function toggleRevPlay() {
   const v2 = document.getElementById('revVideoCmp');
   if (!v1 || !v1.src) return;
   if (v1.paused) {
+    v1.playbackRate = revSpeed;
     v1.play().catch(()=>{});
-    if (v2 && v2.src && revViewMode !== 'single') { v2.currentTime = v1.currentTime; v2.play().catch(()=>{}); }
+    if (v2 && v2.src && revViewMode !== 'single') {
+      v2.currentTime = v1.currentTime;
+      v2.playbackRate = revSpeed;
+      v2.play().catch(()=>{});
+    }
     document.getElementById('revPlayBtn').textContent = '暂停';
+    startRevRafLoop();
   } else {
     v1.pause();
     if (v2) v2.pause();
+    if (_revRafId) { cancelAnimationFrame(_revRafId); _revRafId = 0; }
     document.getElementById('revPlayBtn').textContent = '播放';
   }
 }
@@ -1986,12 +2171,13 @@ function stepRevFrame(delta) {
   if (!v1 || !v1.src) return;
   const fps = revCur?.recipe?.fps || 24;
   v1.pause(); if (v2) v2.pause();
+  if (_revRafId) { cancelAnimationFrame(_revRafId); _revRafId = 0; }
   document.getElementById('revPlayBtn').textContent = '播放';
   const dur = v1.duration || 2.0;
   const nextT = Math.max(0, Math.min(dur - 0.001, v1.currentTime + delta / fps));
   v1.currentTime = nextT;
   if (v2 && v2.src && revViewMode !== 'single') v2.currentTime = nextT;
-  updateRevTimecode();
+  updateRevTimecode(true);
 }
 
 function scrubRev(val) {
@@ -2001,7 +2187,7 @@ function scrubRev(val) {
   const t = (parseFloat(val) / 1000) * v1.duration;
   v1.currentTime = t;
   if (v2 && v2.src && revViewMode !== 'single') v2.currentTime = t;
-  updateRevTimecode();
+  updateRevTimecode(true);
 }
 
 function cycleRevSpeed() {
@@ -2014,7 +2200,7 @@ function cycleRevSpeed() {
   document.getElementById('revSpeedBtn').textContent = revSpeed.toFixed(1) + '×';
 }
 
-function updateRevTimecode() {
+function updateRevTimecode(manual = false) {
   const v1 = document.getElementById('revVideo');
   const v2 = document.getElementById('revVideoCmp');
   if (!v1 || !v1.duration) return;
@@ -2022,12 +2208,20 @@ function updateRevTimecode() {
   const totalF = revCur?.recipe?.frames || Math.round(v1.duration * fps);
   const curF = Math.min(totalF, Math.floor(v1.currentTime * fps) + 1);
   const scrub = document.getElementById('revScrub');
-  if (scrub) scrub.value = Math.round((v1.currentTime / v1.duration) * 1000);
+  if (scrub && !manual) scrub.value = Math.round((v1.currentTime / v1.duration) * 1000);
   const tc = document.getElementById('revTimecode');
   if (tc) tc.textContent = `F ${String(curF).padStart(3,'0')} / ${String(totalF).padStart(3,'0')} · ${v1.currentTime.toFixed(2)}s`;
-  // Keep compare layer frame-locked within 40ms
-  if (v2 && v2.src && revViewMode !== 'single' && Math.abs(v2.currentTime - v1.currentTime) > 0.04) {
-    v2.currentTime = v1.currentTime;
+  // Smooth zero-stutter drift lock: micro-adjust playbackRate instead of flushing decoder via hard seek!
+  if (!manual && !v1.paused && v2 && v2.src && revViewMode !== 'single' && v2.readyState >= 2) {
+    const drift = v2.currentTime - v1.currentTime;
+    if (Math.abs(drift) > 0.35) {
+      v2.currentTime = v1.currentTime;
+      v2.playbackRate = revSpeed;
+    } else if (Math.abs(drift) > 0.03) {
+      v2.playbackRate = Math.max(0.5, Math.min(2.0, revSpeed * (drift > 0 ? 0.96 : 1.04)));
+    } else if (Math.abs(v2.playbackRate - revSpeed) > 0.005) {
+      v2.playbackRate = revSpeed;
+    }
   }
 }
 
@@ -2050,7 +2244,7 @@ function initWipeController() {
     move(e.clientX);
   });
   const v1 = document.getElementById('revVideo');
-  if (v1) v1.addEventListener('timeupdate', updateRevTimecode);
+  if (v1) v1.addEventListener('play', startRevRafLoop);
 }
 
 async function runOrHealJob() {
@@ -2464,14 +2658,17 @@ document.addEventListener('keydown', e => {
   if (e.key === ' ') { e.preventDefault(); toggleRevPlay(); }
   if (e.key === '[') stepRevFrame(-1);
   if (e.key === ']') stepRevFrame(1);
+  if (e.key === '1') setRevViewMode('single');
+  if (e.key === '2') setRevViewMode('wipe');
+  if (e.key === '3') setRevViewMode('dual');
 });
 
 mountIcons();
 initWipeController();
 if (localStorage.getItem('aura_theme_v2') === 'light') toggleTheme();
 syncHdriDropdown();
-pollAll();
-setInterval(pollAll, 2000);
+pollAll(true);
+setInterval(() => pollAll(false), 2500);
 </script>
 </body>
 </html>

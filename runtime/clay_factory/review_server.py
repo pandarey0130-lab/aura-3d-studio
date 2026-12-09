@@ -169,7 +169,15 @@ def _get_active_blender_workers() -> list:
     return workers
 
 
+_TELEMETRY_CACHE: dict = {"ts": 0.0, "data": None}
+
+
 def get_real_telemetry() -> dict:
+    now = time.time()
+    if _TELEMETRY_CACHE["data"] is not None and (now - _TELEMETRY_CACHE["ts"]) < 4.5:
+        cached = dict(_TELEMETRY_CACHE["data"])
+        cached["server_time"] = time.strftime("%H:%M:%S")
+        return cached
     import platform
     import socket
 
@@ -267,7 +275,7 @@ def get_real_telemetry() -> dict:
     default_engine = os.environ.get("AURA_DEFAULT_ENGINE") or ("CYCLES" if (gpu and sys_name != "Darwin") else "BLENDER_EEVEE")
     env_label = "Google Colab NVIDIA GPU" if (is_colab and gpu) else ("Google Colab Linux" if is_colab else ("macOS 本地工作站" if sys_name == "Darwin" else "Linux 渲染节点"))
 
-    return {
+    res = {
         "env_label": env_label,
         "is_colab": is_colab,
         "hostname": socket.gethostname(),
@@ -294,6 +302,9 @@ def get_real_telemetry() -> dict:
         "blender_workers": workers,
         "server_time": time.strftime("%H:%M:%S"),
     }
+    _TELEMETRY_CACHE["ts"] = time.time()
+    _TELEMETRY_CACHE["data"] = res
+    return res
 
 
 def get_latest_rendered_job() -> Optional[dict]:
@@ -379,43 +390,63 @@ class StudioHandler(BaseHTTPRequestHandler):
         if not os.path.isfile(fpath):
             self.send_error(404)
             return
-        file_size = os.path.getsize(fpath)
+        st = os.stat(fpath)
+        file_size = st.st_size
+        etag = f'"{int(st.st_mtime)}-{file_size}"'
+        if not download_name and self.headers.get("If-None-Match") == etag and not self.headers.get("Range"):
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=300")
+            self.end_headers()
+            return
         range_hdr = self.headers.get("Range")
-        if range_hdr and range_hdr.startswith("bytes="):
-            parts = range_hdr.replace("bytes=", "").split("-")
-            start = int(parts[0]) if parts[0] else 0
-            end = int(parts[1]) if len(parts) > 1 and parts[1] else file_size - 1
-            end = min(end, file_size - 1)
-            length = end - start + 1
-            self.send_response(206)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
-            self.send_header("Content-Length", str(length))
-            self.end_headers()
-            with open(fpath, "rb") as fp:
-                fp.seek(start)
-                rem = length
-                while rem > 0:
-                    chunk = fp.read(min(256 * 1024, rem))
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-                    rem -= len(chunk)
-        else:
-            self.send_response(200)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(file_size))
-            if download_name:
-                self.send_header("Content-Disposition", f'attachment; filename="{urllib.parse.quote(download_name)}"')
-            self.end_headers()
-            with open(fpath, "rb") as fp:
-                while True:
-                    chunk = fp.read(256 * 1024)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
+        try:
+            if range_hdr and range_hdr.startswith("bytes="):
+                parts = range_hdr.replace("bytes=", "").split("-")
+                start = int(parts[0]) if parts[0] else 0
+                end = int(parts[1]) if len(parts) > 1 and parts[1] else file_size - 1
+                end = min(end, file_size - 1)
+                if start >= file_size or start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{file_size}")
+                    self.end_headers()
+                    return
+                length = end - start + 1
+                self.send_response(206)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Cache-Control", "public, max-age=300")
+                self.send_header("ETag", etag)
+                self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+                self.send_header("Content-Length", str(length))
+                self.end_headers()
+                with open(fpath, "rb") as fp:
+                    fp.seek(start)
+                    rem = length
+                    while rem > 0:
+                        chunk = fp.read(min(512 * 1024, rem))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        rem -= len(chunk)
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Cache-Control", "public, max-age=300")
+                self.send_header("ETag", etag)
+                self.send_header("Content-Length", str(file_size))
+                if download_name:
+                    self.send_header("Content-Disposition", f'attachment; filename="{urllib.parse.quote(download_name)}"')
+                self.end_headers()
+                with open(fpath, "rb") as fp:
+                    while True:
+                        chunk = fp.read(512 * 1024)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _check_worker_auth(self, qs: dict) -> bool:
         expected = os.environ.get("AURA_WORKER_TOKEN", "").strip()
@@ -489,14 +520,19 @@ class StudioHandler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/jobs":
             st = (qs.get("status") or ["ALL"])[0]
             b = (qs.get("batch") or [""])[0] or None
+            def _ts_num(v):
+                try:
+                    return float(v or 0)
+                except Exception:
+                    return 0.0
             if st == "NEEDS_REVIEW":
                 rows = list_jobs(status=None, batch_name=b, limit=200)
                 rows = [j for j in rows if j["status"] in ("AUTO_QA_PASS", "AUTO_QA_FAIL")]
-                rows.sort(key=lambda j: (0 if j["status"] == "AUTO_QA_PASS" else 1, -(j.get("updated_at") or 0)))
+                rows.sort(key=lambda j: (0 if j["status"] == "AUTO_QA_PASS" else 1, -_ts_num(j.get("updated_at"))))
             elif st == "ALL":
                 rows = list_jobs(status=None, batch_name=b, limit=200)
                 rank = {"AUTO_QA_PASS": 0, "AUTO_QA_FAIL": 1, "APPROVED": 2, "REJECTED_HUMAN": 3, "PENDING": 4, "FAILED": 5}
-                rows.sort(key=lambda j: (rank.get(j["status"], 9), -(j.get("updated_at") or 0)))
+                rows.sort(key=lambda j: (rank.get(j["status"], 9), -_ts_num(j.get("updated_at"))))
             else:
                 rows = list_jobs(status=st, batch_name=b, limit=200)
             self._send_json([_attach_videos(j) for j in rows])

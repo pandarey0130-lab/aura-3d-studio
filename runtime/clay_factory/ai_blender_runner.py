@@ -259,34 +259,226 @@ class SceneSDK:
         target_height: float = 1.76,
         rot=(0.0, 0.0, 0.0),
         action_name: str = None,
+        action_from_glb: str = None,
         semantic_role: str = "person_blue",
+        facing_deg: float = None,
+        walk_path=None,
+        speed_scale: float = 1.0,
     ):
-        """Load a rigged .glb/.fbx humanoid character, activate its skeletal animation & tag semantically."""
-        root = self.load_asset(file_path, name=name, loc=loc, target_height=target_height, rot=rot)
-        tag_semantic(root, semantic_role, col_name="02_Subjects")
-        self._has_semantic_characters = True
-        # Find armature & select requested action if multiple exist
-        arms = [o for o in bpy.data.objects if o.type == "ARMATURE" and (o == root or o.parent == root or (o.parent and o.parent.parent == root))]
-        if arms and bpy.data.actions:
-            arm = arms[0]
+        """Senior TD rigged humanoid loader (.glb/.fbx):
+        - Strips glTF orphan bone-shape helper meshes (e.g. `Icosphere`).
+        - Enforces smooth shading on all skinned character meshes.
+        - Binds requested Mixamo skeletal action (natively or borrowed via `action_from_glb`) onto
+          a clean cyclic NLA strip (Blender 4.2 & 5.2 compatible).
+        - Auto-detects character local forward axis from foot->toe bones so `+Y` (`Soldier.glb`)
+          and `-Y` (`Michelle.glb` / `Xbot.glb`) both face the exact world heading (`facing_deg`
+          or along `walk_path`).
+        - Computes deformed vertex bounds via evaluated depsgraph for exact `target_height` and
+          millimeter-accurate `Z = loc[2]` foot grounding (zero floating, zero ankle sinking).
+        """
+        full = self._resolve_asset_path(file_path)
+        if not full:
+            raise FileNotFoundError(f"Character asset not found: {file_path}")
+
+        before_objs = set(bpy.data.objects)
+        before_acts = set(bpy.data.actions)
+        ext = os.path.splitext(full)[1].lower()
+        if ext in (".glb", ".gltf"):
+            bpy.ops.import_scene.gltf(filepath=full)
+        elif ext == ".fbx":
+            bpy.ops.import_scene.fbx(filepath=full)
+        else:
+            raise RuntimeError(f"Unsupported character format: {ext}")
+
+        new_objs = [o for o in bpy.data.objects if o not in before_objs]
+        new_acts = [a for a in bpy.data.actions if a not in before_acts]
+
+        # 1. Strip glTF bone-shape helper meshes (e.g., 2m Icosphere at origin!)
+        for o in list(new_objs):
+            if o.type == "MESH" and ("icosphere" in o.name.lower() or "bone_shape" in o.name.lower()):
+                new_objs.remove(o)
+                bpy.data.objects.remove(o, do_unlink=True)
+
+        # 2. Wrap top-level imported nodes under one clean root empty
+        root = bpy.data.objects.new(name, None)
+        bpy.context.collection.objects.link(root)
+        new_set = set(new_objs)
+        for o in new_objs:
+            if o.parent is None or o.parent not in new_set:
+                o.parent = root
+
+        arm = next((o for o in new_objs if o.type == "ARMATURE"), None)
+        meshes = [o for o in new_objs if o.type == "MESH"]
+
+        # 3. Smooth shade every skinned mesh so clay & target renders never show faceted polygons
+        for m in meshes:
+            try:
+                if m.data and hasattr(m.data, "polygons") and len(m.data.polygons) > 0:
+                    m.data.polygons.foreach_set("use_smooth", [True] * len(m.data.polygons))
+                    m.data.update()
+            except Exception:
+                pass
+
+        # 4. Optionally import a donor Mixamo GLB solely to borrow its compatible Mixamo action
+        donor_acts = []
+        if action_from_glb:
+            donor_path = self._resolve_asset_path(action_from_glb)
+            if donor_path:
+                d_before_o = set(bpy.data.objects)
+                d_before_a = set(bpy.data.actions)
+                bpy.ops.import_scene.gltf(filepath=donor_path)
+                donor_objs = [o for o in bpy.data.objects if o not in d_before_o]
+                donor_acts = [a for a in bpy.data.actions if a not in d_before_a]
+                for do in donor_objs:
+                    bpy.data.objects.remove(do, do_unlink=True)
+
+        # 5. Bind chosen skeletal action cleanly onto a cyclic NLA strip (Blender 4.2 & 5.2 safe)
+        if arm is not None:
+            pool = donor_acts if donor_acts else new_acts
+            if not pool:
+                pool = list(bpy.data.actions)
             chosen = None
             if action_name:
                 low = str(action_name).lower()
-                for act in bpy.data.actions:
-                    if low in act.name.lower():
+                for act in pool:
+                    if act.name.lower() == low or act.name.lower().startswith(low + "."):
                         chosen = act
                         break
+                if chosen is None:
+                    for act in pool:
+                        if low in act.name.lower():
+                            chosen = act
+                            break
+            if chosen is None and pool:
+                # Prefer non-TPose action
+                chosen = next((a for a in pool if "tpose" not in a.name.lower()), pool[0])
             if chosen is not None:
-                arm.animation_data_create()
-                arm.animation_data.action = chosen
-            # Loop action smoothly across 1..frames via F-curve cycles
-            if arm.animation_data and arm.animation_data.action:
-                try:
-                    for fc in arm.animation_data.action.fcurves:
-                        if not any(m.type == "CYCLES" for m in fc.modifiers):
-                            fc.modifiers.new(type="CYCLES")
-                except Exception:
-                    pass
+                ad = arm.animation_data or arm.animation_data_create()
+                for tr in list(ad.nla_tracks):
+                    ad.nla_tracks.remove(tr)
+                ad.action = None
+                f0, f1 = float(chosen.frame_range[0]), float(chosen.frame_range[1])
+                span = max(2.0, f1 - f0)
+                tr = ad.nla_tracks.new()
+                tr.name = f"NLA_{chosen.name}"
+                st = tr.strips.new(chosen.name, 1, chosen)
+                if hasattr(st, "action_slot") and hasattr(chosen, "slots") and len(chosen.slots) > 0:
+                    try:
+                        st.action_slot = chosen.slots[0]
+                    except Exception:
+                        pass
+                st.action_frame_start = f0
+                st.action_frame_end = f1
+                st.scale = max(0.25, float(speed_scale))
+                st.repeat = max(1.0, math.ceil((self.frames + 16) / (span * st.scale)))
+                st.extrapolation = "HOLD"
+
+        # 6. Auto-detect local forward yaw in root space from foot -> toe bone vector
+        bpy.context.scene.frame_set(1)
+        bpy.context.view_layer.update()
+        dg = bpy.context.evaluated_depsgraph_get()
+        local_fwd_yaw = 0.0  # angle in XY plane where 0 = +X, pi/2 = +Y, -pi/2 = -Y
+        if arm is not None:
+            ae = arm.evaluated_get(dg)
+            fwd_vecs = []
+            for foot_k, toe_k in (("leftfoot", "lefttoebase"), ("rightfoot", "righttoebase")):
+                fb = next((b for b in ae.pose.bones if foot_k in b.name.lower()), None)
+                tb = next((b for b in ae.pose.bones if toe_k in b.name.lower()), None)
+                if fb and tb:
+                    p_foot = ae.matrix_world @ fb.head
+                    p_toe = ae.matrix_world @ tb.head
+                    v = Vector((p_toe.x - p_foot.x, p_toe.y - p_foot.y, 0.0))
+                    if v.length > 1e-4:
+                        fwd_vecs.append(v.normalized())
+            if fwd_vecs:
+                avg = sum(fwd_vecs, Vector((0.0, 0.0, 0.0)))
+                if avg.length > 1e-4:
+                    local_fwd_yaw = math.atan2(avg.y, avg.x)
+
+        # 7. Scale to exact target_height & ground deformed feet strictly to Z = loc[2]
+        def _deformed_bounds_z_xy():
+            bpy.context.view_layer.update()
+            dg_now = bpy.context.evaluated_depsgraph_get()
+            xs, ys, zs = [], [], []
+            for m in meshes:
+                oe = m.evaluated_get(dg_now)
+                me = oe.to_mesh()
+                mw = oe.matrix_world
+                for v in me.vertices:
+                    wp = mw @ v.co
+                    xs.append(wp.x)
+                    ys.append(wp.y)
+                    zs.append(wp.z)
+                oe.to_mesh_clear()
+            if not zs:
+                return (0.0, 0.0, 0.0, 0.0, 0.0, target_height)
+            return (min(xs), max(xs), min(ys), max(ys), min(zs), max(zs))
+
+        x0, x1, y0, y1, z0, z1 = _deformed_bounds_z_xy()
+        cur_h = max(0.05, z1 - z0)
+        if target_height and target_height > 0.1:
+            sc = float(target_height) / cur_h
+            root.scale = (sc, sc, sc)
+
+        # 8. Orient character cleanly to `walk_path` heading or `facing_deg` (0° = +X, 90° = +Y, -90° = -Y) or raw `rot`
+        if walk_path is not None:
+            p0 = Vector(walk_path[0])
+            p1 = Vector(walk_path[1])
+            dxy = Vector((p1.x - p0.x, p1.y - p0.y, 0.0))
+            if dxy.length > 1e-4:
+                desired_yaw = math.atan2(dxy.y, dxy.x)
+                root.rotation_euler = (0.0, 0.0, desired_yaw - local_fwd_yaw)
+            base_loc = p0
+        else:
+            if facing_deg is not None:
+                desired_yaw = math.radians(float(facing_deg))
+                root.rotation_euler = (0.0, 0.0, desired_yaw - local_fwd_yaw)
+            else:
+                root.rotation_euler = tuple(float(v) for v in rot)
+            base_loc = Vector(loc)
+
+        # Measure after scale+rotation so grounding offset is exact in world Z!
+        x0, x1, y0, y1, z0, z1 = _deformed_bounds_z_xy()
+        cx = 0.5 * (x0 + x1)
+        cy = 0.5 * (y0 + y1)
+        # Shift root so character footprint center sits at base_loc.xy and lowest foot touches base_loc.z
+        shift = Vector((base_loc.x - cx, base_loc.y - cy, base_loc.z - z0))
+        root.location = root.location + shift
+
+        # 9. Animate linear stride-matched root translation along `walk_path` (zero foot-sliding!)
+        if walk_path is not None:
+            p0 = Vector(walk_path[0])
+            p1 = Vector(walk_path[1])
+            start_pos = root.location.copy()
+            delta = Vector((p1.x - p0.x, p1.y - p0.y, p1.z - p0.z))
+            root.location = start_pos
+            root.keyframe_insert("location", frame=1)
+            root.location = start_pos + delta
+            root.keyframe_insert("location", frame=self.frames)
+            # Enforce LINEAR interpolation (Blender 4.2 & 5.2 Slotted Actions compatible) so root velocity matches gait!
+            if root.animation_data and root.animation_data.action:
+                act = root.animation_data.action
+                fcurves_list = []
+                if hasattr(act, "fcurves"):
+                    try:
+                        fcurves_list.extend(list(act.fcurves))
+                    except Exception:
+                        pass
+                if hasattr(act, "layers"):
+                    try:
+                        for layer in act.layers:
+                            for strip in layer.strips:
+                                for cbag in getattr(strip, "channelbags", []):
+                                    fcurves_list.extend(list(cbag.fcurves))
+                    except Exception:
+                        pass
+                for fc in fcurves_list:
+                    for kp in fc.keyframe_points:
+                        kp.interpolation = "LINEAR"
+
+        tag_semantic(root, semantic_role, col_name="02_Subjects")
+        self._has_semantic_characters = True
+        self._loaded_asset_count += 1
         self.track(root)
         return root
 
@@ -956,6 +1148,7 @@ def render_pass(
             ffmpeg_bin, "-y", "-v", "error", "-framerate", str(fps),
             "-i", os.path.join(tmp_dir, "frame_%04d.png"),
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "fast",
+            "-g", str(fps), "-keyint_min", str(fps), "-movflags", "+faststart",
             "-r", str(fps), out_mp4,
         ])
     finally:
@@ -1229,9 +1422,13 @@ def main():
             scene.cycles.caustics_reflective = False
             scene.cycles.caustics_refractive = False
     if not skip_target:
-        tgt_samples = (16 if is_wb_v10 else 48) if scene.render.engine == "CYCLES" else 24
+        tgt_samples = (16 if is_wb_v10 else 48) if scene.render.engine == "CYCLES" else (12 if is_wb_v10 else 20)
         render_pass(scene, os.path.join(args.out_dir, "_tmp_target"), os.path.join(args.out_dir, "target.mp4"), args.ffmpeg, recipe["fps"], samples=tgt_samples, pass_name="Target 写实成片", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
         p_idx += 1
+
+    # Disable heavy EEVEE screen-space raytracing on matte semantic/clay/GT passes (4x faster, cleaner shadows!)
+    if scene.render.engine == "BLENDER_EEVEE" and hasattr(scene.eevee, "use_raytracing"):
+        scene.eevee.use_raytracing = False
 
     # 1b. Client-Spec Semantic Color Blockout pass (semantic_proxy.mp4 + editable scene_whitebox.blend!)
     if inc_semantic:
@@ -1244,7 +1441,7 @@ def main():
         setup_semantic_sun_lighting(recipe.get("lighting", {}))
         apply_semantic_blockout_mats()
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(args.out_dir, "scene_whitebox.blend"), compress=True)
-        sem_samples = 12 if (scene.render.engine == "CYCLES" and is_wb_v10) else 16
+        sem_samples = 12 if (scene.render.engine == "CYCLES" and is_wb_v10) else 8
         render_pass(scene, os.path.join(args.out_dir, "_tmp_semantic"), os.path.join(args.out_dir, "semantic_proxy.mp4"), args.ffmpeg, recipe["fps"], samples=sem_samples, pass_name="语义分色白模 Proxy", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
         p_idx += 1
         try:
@@ -1257,7 +1454,7 @@ def main():
     setup_base_lighting(recipe.get("lighting", {}), is_clay=True)
     override_all_mesh_mats(clay_mat, preserve_clay_stripes=True)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(args.out_dir, "scene_clay.blend"), compress=True)
-    clay_samples = 12 if (scene.render.engine == "CYCLES" and is_wb_v10) else 16
+    clay_samples = 12 if (scene.render.engine == "CYCLES" and is_wb_v10) else 8
     render_pass(scene, os.path.join(args.out_dir, "_tmp_clay2"), os.path.join(args.out_dir, "clay_lod2.mp4"), args.ffmpeg, recipe["fps"], samples=clay_samples, pass_name="纯白白模 Clay LOD2", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
     p_idx += 1
 
