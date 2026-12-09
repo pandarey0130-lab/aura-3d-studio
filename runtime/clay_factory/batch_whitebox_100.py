@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 import time
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Tuple
 
@@ -118,7 +119,8 @@ def ensure_flagship_assets(skip_polyhaven: bool = False) -> dict:
         for attempt in range(3):
             try:
                 tmp = dst + ".tmp"
-                with open_url(url, timeout=90) as resp, open(tmp, "wb") as out:
+                req = urllib.request.Request(url, headers={"User-Agent": "AURA-Studio/3.0"})
+                with open_url(req, timeout=90) as resp, open(tmp, "wb") as out:
                     while True:
                         chunk = resp.read(256 * 1024)
                         if not chunk:
@@ -140,27 +142,29 @@ def ensure_flagship_assets(skip_polyhaven: bool = False) -> dict:
             from . import polyhaven_fetcher as pf
             models_root = os.path.join(ASSETS_DIR, "models")
             hdri_root = os.path.join(ASSETS_DIR, "hdri")
+            missing_items = []
             for mid in CURATED_CC0_MODELS:
                 mdir = os.path.join(models_root, mid)
                 if os.path.isdir(mdir) and any(f.endswith((".gltf", ".glb")) for f in os.listdir(mdir)):
                     ok_models += 1
-                    continue
-                try:
-                    print(f"[ASSETS] Fetching CC0 Poly Haven model {mid} ...", flush=True)
-                    pf.install_polyhaven_asset(mid, asset_type="models")
-                    ok_models += 1
-                except Exception as exc:
-                    print(f"[ASSETS] Optional model {mid} skipped: {exc}", flush=True)
+                else:
+                    missing_items.append({"slug": mid, "asset_type": "models", "name": mid})
             for hid in CURATED_CC0_HDRIS:
                 if os.path.isdir(hdri_root) and any(hid in f for f in os.listdir(hdri_root)):
                     ok_hdris += 1
-                    continue
-                try:
-                    print(f"[ASSETS] Fetching CC0 Poly Haven HDRI {hid} ...", flush=True)
-                    pf.install_polyhaven_asset(hid, asset_type="hdris")
-                    ok_hdris += 1
-                except Exception as exc:
-                    print(f"[ASSETS] Optional HDRI {hid} skipped: {exc}", flush=True)
+                else:
+                    missing_items.append({"slug": hid, "asset_type": "hdris", "name": hid})
+            if missing_items:
+                print(f"[ASSETS] Parallel-fetching {len(missing_items)} CC0 Poly Haven assets ...", flush=True)
+                res = pf.install_polyhaven_assets(missing_items, resolution="1k")
+                installed_list = res.get("installed") or []
+                for it in installed_list:
+                    if str(it).endswith(".hdr"):
+                        ok_hdris += 1
+                    else:
+                        ok_models += 1
+                if res.get("errors"):
+                    print(f"[ASSETS] Partial warnings: {res['errors'][:3]}", flush=True)
         except Exception as exc:
             print(f"[ASSETS] Poly Haven bootstrap warning: {exc}", flush=True)
 
