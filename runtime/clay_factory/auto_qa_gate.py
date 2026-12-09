@@ -277,14 +277,16 @@ def run_six_gate_qa(job_id: str, out_dir: str, existing_dhashes: List[Dict[str, 
             ct = json.loads(open(cam_traj_p, "r", encoding="utf-8").read())
             fps_c = float(ct.get("fps", 24))
             cframes = ct.get("frames", [])
+            deg_list = []
             for k in range(1, len(cframes)):
                 r0 = np.array(cframes[k - 1]["cam_to_world_opengl"])[:3, :3]
                 r1 = np.array(cframes[k]["cam_to_world_opengl"])[:3, :3]
                 tr = float(np.clip((np.trace(r0.T @ r1) - 1.0) * 0.5, -1.0, 1.0))
                 deg_s = float(np.degrees(np.arccos(tr))) * fps_c
-                if deg_s > max_cam_deg_per_sec:
-                    max_cam_deg_per_sec = deg_s
-            # Block dizzying >95 deg/sec camera spins (e.g. 360 deg in 2s = 180 deg/s)
+                deg_list.append(deg_s)
+            if deg_list:
+                # Use 95th percentile so intentional editorial shot cuts (1-2 cut frames) pass cleanly while continuous 360 spins still fail!
+                max_cam_deg_per_sec = float(np.percentile(deg_list, 95))
             cam_speed_ok = max_cam_deg_per_sec <= 95.0
         except Exception:
             cam_speed_ok = True

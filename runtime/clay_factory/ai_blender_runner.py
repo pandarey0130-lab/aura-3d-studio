@@ -1207,9 +1207,10 @@ def main():
     total_passes = (0 if skip_target else 1) + (1 if inc_semantic else 0) + 1 + (1 if inc_lod else 0) + (2 if inc_gt else 0)
     p_idx = 1
 
-    # 1. Target pass (skipped in Route 2 Video-to-3D where original real video IS target.mp4!)
+    # 1. Target pass (OptiX denoised Cycles: 20spp for crisp Whitebox V1.0 geometry, 48spp for ArchViz PBR; 24 for EEVEE)
+    is_wb_v10 = recipe.get("spec_version") == "WHITEBOX_V1.0"
     if not skip_target:
-        tgt_samples = 48 if scene.render.engine == "CYCLES" else 24
+        tgt_samples = (20 if is_wb_v10 else 48) if scene.render.engine == "CYCLES" else 24
         render_pass(scene, os.path.join(args.out_dir, "_tmp_target"), os.path.join(args.out_dir, "target.mp4"), args.ffmpeg, recipe["fps"], samples=tgt_samples, pass_name="Target 写实成片", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
         p_idx += 1
 
@@ -1224,7 +1225,8 @@ def main():
         setup_semantic_sun_lighting(recipe.get("lighting", {}))
         apply_semantic_blockout_mats()
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(args.out_dir, "scene_whitebox.blend"), compress=True)
-        render_pass(scene, os.path.join(args.out_dir, "_tmp_semantic"), os.path.join(args.out_dir, "semantic_proxy.mp4"), args.ffmpeg, recipe["fps"], samples=16, pass_name="语义分色白模 Proxy", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
+        sem_samples = 12 if (scene.render.engine == "CYCLES" and is_wb_v10) else 16
+        render_pass(scene, os.path.join(args.out_dir, "_tmp_semantic"), os.path.join(args.out_dir, "semantic_proxy.mp4"), args.ffmpeg, recipe["fps"], samples=sem_samples, pass_name="语义分色白模 Proxy", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
         p_idx += 1
         try:
             scene.view_settings.view_transform = prev_vt
@@ -1236,7 +1238,8 @@ def main():
     setup_base_lighting(recipe.get("lighting", {}), is_clay=True)
     override_all_mesh_mats(clay_mat, preserve_clay_stripes=True)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(args.out_dir, "scene_clay.blend"), compress=True)
-    render_pass(scene, os.path.join(args.out_dir, "_tmp_clay2"), os.path.join(args.out_dir, "clay_lod2.mp4"), args.ffmpeg, recipe["fps"], samples=16, pass_name="纯白白模 Clay LOD2", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
+    clay_samples = 12 if (scene.render.engine == "CYCLES" and is_wb_v10) else 16
+    render_pass(scene, os.path.join(args.out_dir, "_tmp_clay2"), os.path.join(args.out_dir, "clay_lod2.mp4"), args.ffmpeg, recipe["fps"], samples=clay_samples, pass_name="纯白白模 Clay LOD2", pass_index=p_idx, total_passes=total_passes, progress_path=prog_path, run_t0=run_t0)
     p_idx += 1
 
     # 3. Optional Multi-LOD LOD0 pass
