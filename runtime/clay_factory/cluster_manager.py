@@ -169,11 +169,20 @@ def add_or_update_remote_node(pairing_code: str = "", url: str = "", token: str 
     }
 
 
+_REMOTE_CACHE: Dict[str, tuple] = {}
+
+
 def _poll_one_remote(node: Dict[str, Any]) -> Dict[str, Any]:
+    nid = node["node_id"]
+    now = time.time()
+    cached = _REMOTE_CACHE.get(nid)
+    if cached and (now - cached[0]) < 8.0 and cached[1].get("online"):
+        return cached[1]
+
     url = node["url"].rstrip("/")
     tok = node.get("token", "")
     base = {
-        "node_id": node["node_id"],
+        "node_id": nid,
         "name": node["name"],
         "url": url,
         "is_local": False,
@@ -186,9 +195,13 @@ def _poll_one_remote(node: Dict[str, Any]) -> Dict[str, Any]:
     }
     t0 = time.time()
     try:
-        tele = _http_json(f"{url}/api/telemetry", token=tok, timeout=4.0)
-        agents = _http_json(f"{url}/api/agents/state", token=tok, timeout=4.0)
-        ov = _http_json(f"{url}/api/overview", token=tok, timeout=4.0)
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            f_tele = ex.submit(_http_json, f"{url}/api/telemetry", tok, "GET", None, 12.0)
+            f_ag = ex.submit(_http_json, f"{url}/api/agents/state", tok, "GET", None, 12.0)
+            f_ov = ex.submit(_http_json, f"{url}/api/overview", tok, "GET", None, 12.0)
+            tele = f_tele.result()
+            agents = f_ag.result()
+            ov = f_ov.result()
         base["online"] = True
         base["latency_ms"] = round((time.time() - t0) * 1000)
         base["telemetry"] = tele
@@ -203,7 +216,11 @@ def _poll_one_remote(node: Dict[str, Any]) -> Dict[str, Any]:
         }
         base["stats"] = ov.get("stats")
         base["asset_count"] = ov.get("asset_count", 0)
+        _REMOTE_CACHE[nid] = (time.time(), base)
     except Exception as e:
+        # Keep brief stale-while-revalidate grace (20s) on transient cross-region hiccups
+        if cached and (now - cached[0]) < 20.0 and cached[1].get("online"):
+            return cached[1]
         base["error"] = str(e)[:140]
     return base
 
@@ -267,7 +284,7 @@ def dispatch_to_remote(node_id: str, payload: dict) -> Dict[str, Any]:
     fwd = dict(payload)
     fwd.pop("target_node", None)
     try:
-        res = _http_json(f"{url}/api/agents/launch", token=tok, method="POST", payload=fwd, timeout=10.0)
+        res = _http_json(f"{url}/api/agents/launch", token=tok, method="POST", payload=fwd, timeout=20.0)
         res["dispatched_node"] = node["name"]
         res["node_id"] = node_id
         return res
@@ -280,7 +297,7 @@ def stop_remote(node_id: str) -> Dict[str, Any]:
     if not node:
         return {"ok": False, "error": f"未找到远程节点 {node_id}"}
     try:
-        return _http_json(f"{node['url'].rstrip('/')}/api/agents/stop", token=node.get("token", ""), method="POST", payload={}, timeout=6.0)
+        return _http_json(f"{node['url'].rstrip('/')}/api/agents/stop", token=node.get("token", ""), method="POST", payload={}, timeout=12.0)
     except Exception as e:
         return {"ok": False, "error": f"远程中止失败：{e}"}
 
