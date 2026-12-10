@@ -30,6 +30,7 @@ from .cluster_manager import (
     stop_remote,
     sync_polyhaven_items_to_remotes,
 )
+from .colab_sync import get_sync_state, start_sync_async
 from .config import ASSETS_DIR, EXPORTS_DIR, OUTPUTS_DIR, find_blender
 from .exporter import export_approved_batch
 from .llm_client import RUNTIME_AI_CONFIG, get_ai_status
@@ -55,6 +56,7 @@ from .queue_db import (
 from .web_ui_html import STUDIO_HTML
 
 VIDEO_PRIORITY = [
+    "deliverable_triscreen.mp4",
     "compare_pair_vertical.mp4",
     "semantic_proxy.mp4",
     "target.mp4",
@@ -79,8 +81,136 @@ SCAN_EXTS = {
 
 def _attach_videos(job: dict) -> dict:
     od = job.get("output_dir") or ""
-    job["available_videos"] = [fn for fn in VIDEO_PRIORITY if os.path.isfile(os.path.join(od, fn))]
+    avail = [fn for fn in VIDEO_PRIORITY if od and os.path.isfile(os.path.join(od, fn))]
+    job["available_videos"] = avail
+    job["playable"] = len(avail) > 0
+    job["has_blend"] = bool(od and any(
+        fn.endswith(".blend") for fn in (os.listdir(od) if os.path.isdir(od) else [])
+    ))
+    size_b = 0
+    if od and os.path.isdir(od):
+        try:
+            for fn in os.listdir(od):
+                if fn.startswith(".") or fn.startswith("_"):
+                    continue
+                fp = os.path.join(od, fn)
+                if os.path.isfile(fp):
+                    size_b += os.path.getsize(fp)
+        except Exception:
+            pass
+    job["total_size_mb"] = round(size_b / (1024 * 1024), 2)
+    r = job.get("recipe") or {}
+    if not r and job.get("recipe_json"):
+        try:
+            r = json.loads(job["recipe_json"])
+            job["recipe"] = r
+        except Exception:
+            r = {}
+    qa = job.get("qa_report")
+    if not qa and job.get("qa_report_json"):
+        try:
+            qa = json.loads(job["qa_report_json"])
+            job["qa_report"] = qa
+        except Exception:
+            qa = None
+    title = (
+        r.get("title_cn")
+        or r.get("title_zh")
+        or r.get("title")
+        or r.get("subject_cn")
+        or job.get("archetype")
+        or job.get("job_id")
+    )
+    job["display_title"] = str(title)
+    desc_parts = []
+    if r.get("scene_cn"):
+        desc_parts.append(str(r["scene_cn"]))
+    if r.get("camera_mode") or r.get("camera_motion"):
+        desc_parts.append(str(r.get("camera_mode") or r.get("camera_motion")))
+    if r.get("resolution"):
+        desc_parts.append(str(r["resolution"]))
+    elif r.get("width") and r.get("height"):
+        desc_parts.append(f"{r['width']}x{r['height']}")
+    job["display_desc"] = " · ".join(desc_parts) if desc_parts else str(job.get("batch_name") or "")
+    vlm = (qa or {}).get("vlm_critic") if isinstance(qa, dict) else None
+    score = None
+    if isinstance(vlm, dict) and vlm.get("visual_score") is not None:
+        score = vlm.get("visual_score")
+    elif isinstance(qa, dict) and (qa.get("vlm_score") is not None or qa.get("score") is not None):
+        score = qa.get("vlm_score") if qa.get("vlm_score") is not None else qa.get("score")
+    job["display_score"] = score
     return job
+
+
+def _build_pipeline_payload() -> dict:
+    def _ts(v):
+        try:
+            return float(v or 0)
+        except Exception:
+            return 0.0
+
+    all_rows = [_attach_videos(j) for j in list_jobs(status=None, batch_name=None, limit=500)]
+    all_rows.sort(key=lambda j: -_ts(j.get("updated_at")))
+
+    producing = [j for j in all_rows if j["status"] in ("RUNNING", "PENDING")]
+    producing.sort(key=lambda j: (0 if j["status"] == "RUNNING" else 1, -_ts(j.get("updated_at"))))
+
+    # Pending review: ONLY items that actually have playable video files on disk!
+    pending_review = [
+        j for j in all_rows
+        if j["status"] in ("AUTO_QA_PASS", "AUTO_QA_FAIL") and j.get("playable")
+    ]
+    pending_review.sort(key=lambda j: (0 if j["status"] == "AUTO_QA_PASS" else 1, -_ts(j.get("updated_at"))))
+
+    approved = [j for j in all_rows if j["status"] == "APPROVED" and j.get("playable")]
+    approved.sort(key=lambda j: -_ts(j.get("updated_at")))
+
+    rejected = [
+        j for j in all_rows
+        if j["status"] in ("REJECTED_HUMAN", "FAILED")
+        or (j["status"] in ("AUTO_QA_PASS", "AUTO_QA_FAIL", "APPROVED") and not j.get("playable"))
+    ]
+    rejected.sort(key=lambda j: -_ts(j.get("updated_at")))
+
+    return {
+        "counts": {
+            "producing": len(producing),
+            "running": sum(1 for j in producing if j["status"] == "RUNNING"),
+            "pending": sum(1 for j in producing if j["status"] == "PENDING"),
+            "pending_review": len(pending_review),
+            "approved": len(approved),
+            "rejected": len(rejected),
+            "total": len(all_rows),
+        },
+        "producing": producing,
+        "pending_review": pending_review,
+        "approved": approved,
+        "rejected": rejected,
+        "sync_state": get_sync_state(),
+        "outputs_dir": OUTPUTS_DIR,
+        "exports_dir": EXPORTS_DIR,
+        "server_time": time.strftime("%H:%M:%S"),
+    }
+
+
+def _build_client_job_zip(job_id: str):
+    import io
+    import zipfile
+    jrec = get_job(job_id)
+    if not jrec:
+        raise FileNotFoundError(f"找不到任务 {job_id}")
+    od = jrec.get("output_dir") or ""
+    if not os.path.isdir(od):
+        raise FileNotFoundError(f"本地目录不存在：{od}")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        for fn in sorted(os.listdir(od)):
+            if fn.startswith(".") or fn.startswith("_"):
+                continue
+            fp = os.path.join(od, fn)
+            if os.path.isfile(fp):
+                zf.write(fp, f"{job_id}/{fn}")
+    return buf.getvalue(), f"{job_id}_CLIENT_DELIVERY.zip"
 
 
 _CACHED_BLENDER_VER: Optional[str] = None
@@ -517,6 +647,28 @@ class StudioHandler(BaseHTTPRequestHandler):
             batches, asset_cnt = get_batch_breakdown()
             self._send_json({"stats": get_stats(), "batches": batches, "asset_count": asset_cnt, "assets_dir": ASSETS_DIR})
 
+        elif parsed.path == "/api/pipeline":
+            self._send_json(_build_pipeline_payload())
+
+        elif parsed.path == "/api/cluster/sync_state":
+            self._send_json(get_sync_state())
+
+        elif parsed.path == "/api/export/job_zip":
+            jid = (qs.get("job_id") or [""])[0]
+            if not jid or ".." in jid or "/" in jid:
+                self._send_json({"ok": False, "error": "Invalid job_id"}, code=400)
+                return
+            try:
+                raw_zip, dl_name = _build_client_job_zip(jid)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", f'attachment; filename="{urllib.parse.quote(dl_name)}"')
+                self.send_header("Content-Length", str(len(raw_zip)))
+                self.end_headers()
+                self.wfile.write(raw_zip)
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, code=404)
+
         elif parsed.path == "/api/jobs":
             st = (qs.get("status") or ["ALL"])[0]
             b = (qs.get("batch") or [""])[0] or None
@@ -790,12 +942,73 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": ok})
 
             elif parsed.path == "/api/review":
-                set_human_review(
-                    job_id=payload["job_id"],
-                    decision=payload["decision"],
-                    reject_reason=payload.get("reject_reason", ""),
-                )
-                self._send_json({"ok": True})
+                jid = (payload.get("job_id") or "").strip()
+                dec = (payload.get("decision") or "").strip()
+                if not jid or dec not in ("APPROVED", "REJECTED_HUMAN", "AUTO_QA_PASS", "PENDING"):
+                    self._send_json({"ok": False, "error": f"无效的审核参数：{jid} / {dec}"}, code=400)
+                    return
+                if dec == "AUTO_QA_PASS":
+                    conn = get_conn()
+                    with conn:
+                        conn.execute(
+                            "UPDATE jobs SET status='AUTO_QA_PASS', human_reviewer=NULL, reject_reason='', updated_at=? WHERE job_id=?",
+                            (time.time(), jid),
+                        )
+                    conn.close()
+                else:
+                    set_human_review(
+                        job_id=jid,
+                        decision=dec,
+                        reject_reason=payload.get("reject_reason", ""),
+                    )
+                jrec = get_job(jid)
+                self._send_json({
+                    "ok": True,
+                    "job_id": jid,
+                    "decision": dec,
+                    "new_status": jrec["status"] if jrec else dec,
+                    "counts": _build_pipeline_payload()["counts"],
+                })
+
+            elif parsed.path == "/api/open_folder":
+                import platform as _plat
+                target = ""
+                if payload.get("job_id"):
+                    jrec = get_job(payload["job_id"])
+                    if jrec and jrec.get("output_dir") and os.path.isdir(jrec["output_dir"]):
+                        target = jrec["output_dir"]
+                elif payload.get("export_file"):
+                    fn = os.path.basename(payload["export_file"])
+                    fp = os.path.join(EXPORTS_DIR, fn)
+                    if os.path.isfile(fp):
+                        target = fp
+                elif payload.get("scope") == "exports":
+                    os.makedirs(EXPORTS_DIR, exist_ok=True)
+                    target = EXPORTS_DIR
+                elif payload.get("scope") == "outputs":
+                    os.makedirs(OUTPUTS_DIR, exist_ok=True)
+                    target = OUTPUTS_DIR
+                if not target or not os.path.exists(target):
+                    self._send_json({"ok": False, "error": "目标文件夹不存在"}, code=404)
+                    return
+                if _plat.system() == "Darwin":
+                    if os.path.isfile(target):
+                        subprocess.Popen(["open", "-R", target])
+                    else:
+                        subprocess.Popen(["open", target])
+                    self._send_json({"ok": True, "path": target})
+                else:
+                    self._send_json({"ok": True, "path": target, "note": "请在文件管理器中打开此路径"})
+
+            elif parsed.path == "/api/cluster/sync_all":
+                nid = (payload.get("node_id") or "").strip()
+                if not nid:
+                    remotes = list_remote_nodes()
+                    nid = remotes[-1]["node_id"] if remotes else ""
+                if not nid:
+                    self._send_json({"ok": False, "error": "尚未绑定远程 Colab GPU 节点"}, code=400)
+                    return
+                self._send_json(start_sync_async(nid))
 
             elif parsed.path == "/api/assets/scan":
                 self._send_json(scan_directory_assets(payload.get("directory", ASSETS_DIR), payload.get("license_tag", "CC0")))

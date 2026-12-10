@@ -176,8 +176,10 @@ def _poll_one_remote(node: Dict[str, Any]) -> Dict[str, Any]:
     nid = node["node_id"]
     now = time.time()
     cached = _REMOTE_CACHE.get(nid)
-    if cached and (now - cached[0]) < 8.0 and cached[1].get("online"):
-        return cached[1]
+    if cached:
+        ttl = 10.0 if cached[1].get("online") else 18.0
+        if (now - cached[0]) < ttl:
+            return cached[1]
 
     url = node["url"].rstrip("/")
     tok = node.get("token", "")
@@ -196,9 +198,9 @@ def _poll_one_remote(node: Dict[str, Any]) -> Dict[str, Any]:
     t0 = time.time()
     try:
         with ThreadPoolExecutor(max_workers=3) as ex:
-            f_tele = ex.submit(_http_json, f"{url}/api/telemetry", tok, "GET", None, 12.0)
-            f_ag = ex.submit(_http_json, f"{url}/api/agents/state", tok, "GET", None, 12.0)
-            f_ov = ex.submit(_http_json, f"{url}/api/overview", tok, "GET", None, 12.0)
+            f_tele = ex.submit(_http_json, f"{url}/api/telemetry", tok, "GET", None, 6.0)
+            f_ag = ex.submit(_http_json, f"{url}/api/agents/state", tok, "GET", None, 6.0)
+            f_ov = ex.submit(_http_json, f"{url}/api/overview", tok, "GET", None, 6.0)
             tele = f_tele.result()
             agents = f_ag.result()
             ov = f_ov.result()
@@ -218,10 +220,10 @@ def _poll_one_remote(node: Dict[str, Any]) -> Dict[str, Any]:
         base["asset_count"] = ov.get("asset_count", 0)
         _REMOTE_CACHE[nid] = (time.time(), base)
     except Exception as e:
-        # Keep brief stale-while-revalidate grace (20s) on transient cross-region hiccups
-        if cached and (now - cached[0]) < 20.0 and cached[1].get("online"):
+        if cached and (now - cached[0]) < 25.0 and cached[1].get("online"):
             return cached[1]
         base["error"] = str(e)[:140]
+        _REMOTE_CACHE[nid] = (time.time(), base)
     return base
 
 
