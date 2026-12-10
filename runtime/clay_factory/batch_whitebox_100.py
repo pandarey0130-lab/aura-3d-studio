@@ -13,9 +13,12 @@ import hashlib
 import json
 import math
 import os
+import shutil
+import sqlite3
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -33,6 +36,61 @@ from .queue_db import (
     insert_agent_event,
     update_job_result,
 )
+
+_DRIVE_DB_LOCK = threading.Lock()
+
+
+def _detect_drive_backup_dir(cli_val: str = "") -> str:
+    d = (cli_val or os.environ.get("AURA_DRIVE_BACKUP_DIR") or "").strip()
+    if d:
+        return d
+    if os.path.isdir("/content/drive/MyDrive"):
+        return "/content/drive/MyDrive/AURA_Studio_Outputs"
+    return ""
+
+
+def _mirror_clip_to_drive(out_dir: str, batch_name: str, job_id: str, drive_root: str) -> bool:
+    """Persist finished clip folder + safe SQLite online backup directly to Google Drive (30TB permanent!)."""
+    if not drive_root or not os.path.isdir(os.path.dirname(drive_root)):
+        return False
+    try:
+        dst_dir = os.path.join(drive_root, "outputs", batch_name, job_id)
+        os.makedirs(dst_dir, exist_ok=True)
+        for fn in sorted(os.listdir(out_dir)):
+            if fn.startswith(".") or fn.startswith("_tmp"):
+                continue
+            sp = os.path.join(out_dir, fn)
+            if os.path.isfile(sp):
+                dp = os.path.join(dst_dir, fn)
+                tmp = dp + ".part"
+                shutil.copy2(sp, tmp)
+                os.replace(tmp, dp)
+        with _DRIVE_DB_LOCK:
+            src_conn = get_conn()
+            dst_db = os.path.join(drive_root, "factory_state.db")
+            tmp_db = dst_db + ".bak"
+            dst_conn = sqlite3.connect(tmp_db)
+            try:
+                src_conn.backup(dst_conn)
+            finally:
+                dst_conn.close()
+                src_conn.close()
+            os.replace(tmp_db, dst_db)
+        return True
+    except Exception as exc:
+        print(f"[DRIVE_BACKUP_WARN] {job_id}: {exc}", flush=True)
+        return False
+
+
+def _mirror_summary_to_drive(summary_path: str, batch_name: str, drive_root: str) -> None:
+    if not drive_root or not os.path.isfile(summary_path):
+        return
+    try:
+        dst = os.path.join(drive_root, "outputs", batch_name, os.path.basename(summary_path))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(summary_path, dst)
+    except Exception:
+        pass
 
 AI_RUNNER_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ai_blender_runner.py")
 
@@ -501,7 +559,7 @@ def build_spec_and_code(index_1based: int, batch_name: str, width: int, height: 
     return recipe, code
 
 
-def run_single_clip(job_id: str, batch_name: str, recipe: dict, code: str) -> Tuple[str, bool, float, str]:
+def run_single_clip(job_id: str, batch_name: str, recipe: dict, code: str, drive_backup_dir: str = "") -> Tuple[str, bool, float, str]:
     """Execute Blender headless render + faststart vertical pairs + 6-Gate QA + SQLite update for 1 clip."""
     out_dir = os.path.join(OUTPUTS_DIR, batch_name, job_id)
     os.makedirs(out_dir, exist_ok=True)
@@ -590,13 +648,15 @@ def run_single_clip(job_id: str, batch_name: str, recipe: dict, code: str) -> Tu
 
     st = "AUTO_QA_PASS" if num_pass else "AUTO_QA_FAIL"
     update_job_result(job_id, st, qa_report=qa_report, dhash_sig=dhash_sig, render_sec=elapsed)
+    backed_up = _mirror_clip_to_drive(out_dir, batch_name, job_id, drive_backup_dir) if drive_backup_dir else False
+    drive_tag = " · 已永久存Google Drive" if backed_up else ""
     insert_agent_event(
         "annotator_agent", "pass" if num_pass else "heal",
-        f"[{job_id}] 65骨骼动捕白模产出完成（{elapsed}s · {qa_report['vlm_critic']['visual_score']}分 · {st}）",
+        f"[{job_id}] 65骨骼动捕白模产出完成（{elapsed}s · {qa_report['vlm_critic']['visual_score']}分 · {st}{drive_tag}）",
         f"{recipe['title_cn']} | 边缘重合 {g3['recall_2px']:.1%} | ΔF=0 | 纯白AO + 语义白模 + .blend + 4D骨骼就绪",
         job_id,
     )
-    return job_id, num_pass, elapsed, f"{st} ({qa_report['vlm_critic']['visual_score']}分, recall={g3['recall_2px']:.1%})"
+    return job_id, num_pass, elapsed, f"{st} ({qa_report['vlm_critic']['visual_score']}分, recall={g3['recall_2px']:.1%}{drive_tag})"
 
 
 def write_batch_summary(batch_name: str, total: int, results: List[Tuple[str, bool, float, str]]):
@@ -633,7 +693,15 @@ def main():
     p.add_argument("--fps", type=int, default=24)
     p.add_argument("--frames", type=int, default=48)
     p.add_argument("--skip-asset-sync", action="store_true")
+    p.add_argument("--drive-backup-dir", default="", help="Auto-mirror every finished clip + DB to Google Drive")
     args = p.parse_args()
+
+    drive_root = _detect_drive_backup_dir(args.drive_backup_dir)
+    if drive_root:
+        os.makedirs(os.path.join(drive_root, "outputs", args.batch), exist_ok=True)
+        print(f"[DRIVE_PERSIST] Enabled! Every clip will permanently save -> {os.path.join(drive_root, 'outputs', args.batch)}", flush=True)
+    else:
+        print("[DRIVE_PERSIST] Disabled (no Google Drive mounted)", flush=True)
 
     if args.engine.strip():
         os.environ["AURA_DEFAULT_ENGINE"] = args.engine.strip()
@@ -666,22 +734,45 @@ def main():
     todo = []
     done_results = []
     for idx, recipe, code in plan_items:
-        existing_job = get_job(recipe["job_id"])
+        jid = recipe["job_id"]
+        existing_job = get_job(jid)
         if existing_job and existing_job["status"] in ("AUTO_QA_PASS", "APPROVED"):
-            done_results.append((recipe["job_id"], True, float(existing_job.get("render_sec") or 0.0), f"RESUMED ({existing_job['status']})"))
-        else:
-            todo.append((idx, recipe, code))
+            od = existing_job.get("output_dir") or os.path.join(OUTPUTS_DIR, args.batch, jid)
+            if drive_root and os.path.isdir(od) and not os.path.isfile(os.path.join(drive_root, "outputs", args.batch, jid, "compare_pair_vertical.mp4")):
+                _mirror_clip_to_drive(od, args.batch, jid, drive_root)
+            done_results.append((jid, True, float(existing_job.get("render_sec") or 0.0), f"RESUMED ({existing_job['status']})"))
+            continue
+        drv_clip = os.path.join(drive_root, "outputs", args.batch, jid) if drive_root else ""
+        if drv_clip and os.path.isfile(os.path.join(drv_clip, "compare_pair_vertical.mp4")):
+            loc_clip = os.path.join(OUTPUTS_DIR, args.batch, jid)
+            os.makedirs(loc_clip, exist_ok=True)
+            for fn in os.listdir(drv_clip):
+                sp = os.path.join(drv_clip, fn)
+                if os.path.isfile(sp) and not os.path.isfile(os.path.join(loc_clip, fn)):
+                    shutil.copy2(sp, os.path.join(loc_clip, fn))
+            qa_data = None
+            qp = os.path.join(loc_clip, "qa_report.json")
+            if os.path.isfile(qp):
+                try:
+                    qa_data = json.load(open(qp, "r", encoding="utf-8"))
+                except Exception:
+                    qa_data = None
+            update_job_result(jid, "AUTO_QA_PASS", qa_report=qa_data, render_sec=0.0)
+            done_results.append((jid, True, 0.0, "RESUMED_FROM_DRIVE (AUTO_QA_PASS)"))
+            continue
+        todo.append((idx, recipe, code))
 
     print(f"[BATCH_100] Already done={len(done_results)} | Remaining to render={len(todo)} | Workers={args.workers}", flush=True)
     if not todo:
         sm = write_batch_summary(args.batch, len(plan_items), done_results)
+        _mirror_summary_to_drive(sm, args.batch, drive_root)
         print(f"[BATCH_100] ALL DONE! Summary -> {sm}", flush=True)
         return
 
     t_batch = time.time()
     completed = len(done_results)
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-        futs = {pool.submit(run_single_clip, r["job_id"], args.batch, r, c): r["job_id"] for _, r, c in todo}
+        futs = {pool.submit(run_single_clip, r["job_id"], args.batch, r, c, drive_root): r["job_id"] for _, r, c in todo}
         for fut in as_completed(futs):
             jid = futs[fut]
             try:
@@ -696,9 +787,11 @@ def main():
             eta_min = round((len(plan_items) - completed) * rate / 60.0, 1)
             print(f"[{completed:03d}/{len(plan_items):03d}] {res[0]} -> {res[3]} ({res[2]}s) | ETA ~{eta_min} min", flush=True)
             if completed % 5 == 0 or completed == len(plan_items):
-                write_batch_summary(args.batch, len(plan_items), done_results)
+                sm = write_batch_summary(args.batch, len(plan_items), done_results)
+                _mirror_summary_to_drive(sm, args.batch, drive_root)
 
     sm = write_batch_summary(args.batch, len(plan_items), done_results)
+    _mirror_summary_to_drive(sm, args.batch, drive_root)
     passed_cnt = sum(1 for _, ok, _, _ in done_results if ok)
     print(f"[BATCH_100] COMPLETE! {passed_cnt}/{len(plan_items)} passed -> {sm}", flush=True)
     if args.indices.strip() and passed_cnt < len(plan_items):
