@@ -747,7 +747,13 @@ class StudioHandler(BaseHTTPRequestHandler):
             if len(parts) != 3 or any(".." in p or "/" in p for p in parts):
                 self.send_error(403)
                 return
-            self._serve_file(os.path.join(OUTPUTS_DIR, *parts), "video/mp4")
+            b, jid, fn = parts
+            jrec = get_job(jid) if jid else None
+            base_dir = (jrec.get("output_dir") if jrec and jrec.get("output_dir") else None) or os.path.join(OUTPUTS_DIR, b, jid)
+            fpath = os.path.join(base_dir, fn)
+            if not os.path.isfile(fpath):
+                fpath = os.path.join(OUTPUTS_DIR, b, jid, fn)
+            self._serve_file(fpath, "video/mp4")
 
         elif parsed.path.startswith("/download/"):
             fn = urllib.parse.unquote(parsed.path[len("/download/"):])

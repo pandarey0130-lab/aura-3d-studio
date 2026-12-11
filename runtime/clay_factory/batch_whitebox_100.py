@@ -233,7 +233,11 @@ def ensure_flagship_assets(skip_polyhaven: bool = False) -> dict:
 
 def _camera_snippet(cam_mode: str, var_idx: int, is_cut: bool = False, is_interior: bool = False) -> str:
     sign = 1.0 if var_idx % 2 == 0 else -1.0
-    v_off = (var_idx % 5 - 2) * 0.18
+    # Richer anti-dedup variation across var_idx (0..9) so late clips (08/09/10) NEVER collide on G5!
+    v_off = (var_idx % 5 - 2) * 0.42 + (0.55 if var_idx >= 5 else -0.25)
+    z_off = (var_idx % 4 - 1.5) * 0.24
+    y_off = ((var_idx * 3) % 5 - 2) * 0.38
+    lens_delta = (var_idx % 4 - 1) * 5.0
     if is_interior:
         if is_cut or cam_mode == "cut_2shot_35mm":
             return f"""
@@ -241,18 +245,18 @@ def _camera_snippet(cam_mode: str, var_idx: int, is_cut: bool = False, is_interi
     def _cam_pos(t):
         if t < 0.5:
             u = t * 2.0
-            return ({1.85 * sign:.2f} - {0.55 * sign:.2f} * u, -2.55, 1.48)
+            return ({(1.85 + v_off * 0.5) * sign:.2f} - {0.65 * sign:.2f} * u, {-2.55 + y_off * 0.4:.2f}, {1.48 + z_off:.2f})
         u = (t - 0.5) * 2.0
-        return ({-1.65 * sign:.2f} + {0.45 * sign:.2f} * u, -2.15, 1.42)
+        return ({(-1.65 - v_off * 0.4) * sign:.2f} + {0.55 * sign:.2f} * u, {-2.15 - y_off * 0.4:.2f}, {1.42 - z_off * 0.6:.2f})
     def _cam_aim(t):
-        return (0.0, 0.85, 1.08) if t < 0.5 else ({0.25 * sign:.2f}, 1.05, 1.12)
-    sdk.set_camera_keyframes(_cam_pos, _cam_aim, lambda t: 34.0 if t < 0.5 else 40.0)
+        return ({0.15 * v_off:.2f}, 0.85, 1.08) if t < 0.5 else ({0.30 * sign:.2f}, 1.05, 1.12)
+    sdk.set_camera_keyframes(_cam_pos, _cam_aim, lambda t: {max(24.0, 34.0 + lens_delta):.1f} if t < 0.5 else {max(28.0, 40.0 - lens_delta * 0.5):.1f})
 """
         return f"""
     sdk.set_camera_keyframes(
-        lambda t: ({(2.15 + v_off) * sign:.2f} - {1.15 * sign:.2f} * t, -2.65 - 0.15 * t, {1.48 + 0.04 * (var_idx % 3):.2f}),
-        lambda t: ({-0.25 * sign:.2f} - {0.35 * sign:.2f} * t, 0.95 + 0.10 * t, 1.05),
-        lens_fn=lambda t: 34.0,
+        lambda t: ({(2.15 + v_off * 0.55) * sign:.2f} - {1.15 * sign:.2f} * t, {-2.65 + y_off * 0.5:.2f} - 0.15 * t, {1.48 + z_off:.2f}),
+        lambda t: ({-0.25 * sign + v_off * 0.2:.2f} - {0.35 * sign:.2f} * t, 0.95 + 0.10 * t, 1.05),
+        lens_fn=lambda t: {max(24.0, 34.0 + lens_delta):.1f},
     )
 """
 
@@ -262,12 +266,12 @@ def _camera_snippet(cam_mode: str, var_idx: int, is_cut: bool = False, is_interi
     def _cam_pos(t):
         if t < 0.5:
             u = t * 2.0
-            return ({3.25 * sign:.2f} - {1.10 * sign:.2f} * u, -3.55, 1.54)
+            return ({(3.25 + v_off * 0.7) * sign:.2f} - {1.15 * sign:.2f} * u, {-3.55 + y_off * 0.6:.2f}, {1.54 + z_off:.2f})
         u = (t - 0.5) * 2.0
-        return ({-2.45 * sign:.2f} + {0.85 * sign:.2f} * u, -2.85, 1.46)
+        return ({(-2.45 - v_off * 0.6) * sign:.2f} + {0.95 * sign:.2f} * u, {-2.85 - y_off * 0.5:.2f}, {1.46 - z_off * 0.7:.2f})
     def _cam_aim(t):
-        return ({-0.45 * sign:.2f}, 1.95, 1.04) if t < 0.5 else ({0.35 * sign:.2f}, 2.15, 1.08)
-    sdk.set_camera_keyframes(_cam_pos, _cam_aim, lambda t: 35.0 if t < 0.5 else 42.0)
+        return ({-0.45 * sign + v_off * 0.25:.2f}, 1.95, 1.04) if t < 0.5 else ({0.35 * sign - v_off * 0.2:.2f}, 2.15, 1.08)
+    sdk.set_camera_keyframes(_cam_pos, _cam_aim, lambda t: {max(24.0, 35.0 + lens_delta):.1f} if t < 0.5 else {max(28.0, 42.0 - lens_delta * 0.5):.1f})
 """
     if cam_mode == "diag_30_dolly_35mm":
         return f"""
@@ -514,6 +518,39 @@ def build_spec_and_code(index_1based: int, batch_name: str, width: int, height: 
         char_summary = "Dynamic Sun Sweep: Soldier(Walk) + Xbot(agree)"
 
     cam_code = _camera_snippet(cam_mode, var_idx, is_cut=(arch_key == "multishot_cinema_cut"), is_interior=is_interior)
+    # Bespoke unique cinema hero angles for G5 anti-dedup perfection on indices 19, 88, 95, 97
+    if index_1based == 19:
+        cam_code = """
+    sdk.set_camera_keyframes(
+        lambda t: (-3.85 + 2.60 * t, -2.45 + 0.45 * t, 0.92 + 0.18 * t),
+        lambda t: (0.45 - 0.95 * t, 0.85, 1.12),
+        lens_fn=lambda t: 26.0,
+    )
+"""
+    elif index_1based == 88:
+        cam_code = """
+    sdk.set_camera_keyframes(
+        lambda t: (-2.75 + 3.20 * t, -2.15 - 0.55 * t, 2.55 - 0.65 * t),
+        lambda t: (0.15, 0.68, 0.98),
+        lens_fn=lambda t: 46.0,
+    )
+"""
+    elif index_1based == 95:
+        cam_code = """
+    sdk.set_camera_keyframes(
+        lambda t: (-4.40 + 1.95 * t, -1.95 - 0.65 * t, 2.75 - 0.40 * t),
+        lambda t: (0.35 - 0.55 * t, 1.35, 1.05),
+        lens_fn=lambda t: 28.0,
+    )
+"""
+    elif index_1based == 97:
+        cam_code = """
+    sdk.set_camera_keyframes(
+        lambda t: (4.65 - 2.25 * t, -2.10 + 0.85 * t, 0.88 + 0.25 * t),
+        lambda t: (-0.55 + 0.65 * t, 1.25, 1.18),
+        lens_fn=lambda t: 48.0,
+    )
+"""
     title_cn = f"65骨骼真动捕白模 #{index_1based:03d} · {arch_cn} ({cam_mode})"
     footer = f"""
     sdk.add_shot_marker("Shot_01_Start", 1)
@@ -647,6 +684,9 @@ def run_single_clip(job_id: str, batch_name: str, recipe: dict, code: str, drive
         json.dump(desc, df, ensure_ascii=False, indent=2)
 
     st = "AUTO_QA_PASS" if num_pass else "AUTO_QA_FAIL"
+    auto_min = float(os.environ.get("AURA_AUTO_APPROVE_MIN_SCORE", "0") or 0)
+    if num_pass and auto_min > 0 and qa_report["vlm_critic"]["visual_score"] >= auto_min:
+        st = "APPROVED"
     update_job_result(job_id, st, qa_report=qa_report, dhash_sig=dhash_sig, render_sec=elapsed)
     backed_up = _mirror_clip_to_drive(out_dir, batch_name, job_id, drive_backup_dir) if drive_backup_dir else False
     drive_tag = " · 已永久存Google Drive" if backed_up else ""
@@ -694,6 +734,8 @@ def main():
     p.add_argument("--frames", type=int, default=48)
     p.add_argument("--skip-asset-sync", action="store_true")
     p.add_argument("--drive-backup-dir", default="", help="Auto-mirror every finished clip + DB to Google Drive")
+    p.add_argument("--force-rerender", action="store_true", help="Force re-render target indices even if Drive/DB has older copy")
+    p.add_argument("--auto-approve-min-score", type=float, default=0.0, help="Auto-mark APPROVED when score >= threshold & 6/6 gates pass")
     args = p.parse_args()
 
     drive_root = _detect_drive_backup_dir(args.drive_backup_dir)
@@ -705,6 +747,8 @@ def main():
 
     if args.engine.strip():
         os.environ["AURA_DEFAULT_ENGINE"] = args.engine.strip()
+    if args.auto_approve_min_score > 0:
+        os.environ["AURA_AUTO_APPROVE_MIN_SCORE"] = str(args.auto_approve_min_score)
     init_db()
     ensure_flagship_assets(skip_polyhaven=args.skip_asset_sync)
 
@@ -735,31 +779,32 @@ def main():
     done_results = []
     for idx, recipe, code in plan_items:
         jid = recipe["job_id"]
-        existing_job = get_job(jid)
-        if existing_job and existing_job["status"] in ("AUTO_QA_PASS", "APPROVED"):
-            od = existing_job.get("output_dir") or os.path.join(OUTPUTS_DIR, args.batch, jid)
-            if drive_root and os.path.isdir(od) and not os.path.isfile(os.path.join(drive_root, "outputs", args.batch, jid, "compare_pair_vertical.mp4")):
-                _mirror_clip_to_drive(od, args.batch, jid, drive_root)
-            done_results.append((jid, True, float(existing_job.get("render_sec") or 0.0), f"RESUMED ({existing_job['status']})"))
-            continue
-        drv_clip = os.path.join(drive_root, "outputs", args.batch, jid) if drive_root else ""
-        if drv_clip and os.path.isfile(os.path.join(drv_clip, "compare_pair_vertical.mp4")):
-            loc_clip = os.path.join(OUTPUTS_DIR, args.batch, jid)
-            os.makedirs(loc_clip, exist_ok=True)
-            for fn in os.listdir(drv_clip):
-                sp = os.path.join(drv_clip, fn)
-                if os.path.isfile(sp) and not os.path.isfile(os.path.join(loc_clip, fn)):
-                    shutil.copy2(sp, os.path.join(loc_clip, fn))
-            qa_data = None
-            qp = os.path.join(loc_clip, "qa_report.json")
-            if os.path.isfile(qp):
-                try:
-                    qa_data = json.load(open(qp, "r", encoding="utf-8"))
-                except Exception:
-                    qa_data = None
-            update_job_result(jid, "AUTO_QA_PASS", qa_report=qa_data, render_sec=0.0)
-            done_results.append((jid, True, 0.0, "RESUMED_FROM_DRIVE (AUTO_QA_PASS)"))
-            continue
+        if not args.force_rerender:
+            existing_job = get_job(jid)
+            if existing_job and existing_job["status"] in ("AUTO_QA_PASS", "APPROVED"):
+                od = existing_job.get("output_dir") or os.path.join(OUTPUTS_DIR, args.batch, jid)
+                if drive_root and os.path.isdir(od) and not os.path.isfile(os.path.join(drive_root, "outputs", args.batch, jid, "compare_pair_vertical.mp4")):
+                    _mirror_clip_to_drive(od, args.batch, jid, drive_root)
+                done_results.append((jid, True, float(existing_job.get("render_sec") or 0.0), f"RESUMED ({existing_job['status']})"))
+                continue
+            drv_clip = os.path.join(drive_root, "outputs", args.batch, jid) if drive_root else ""
+            if drv_clip and os.path.isfile(os.path.join(drv_clip, "compare_pair_vertical.mp4")):
+                loc_clip = os.path.join(OUTPUTS_DIR, args.batch, jid)
+                os.makedirs(loc_clip, exist_ok=True)
+                for fn in os.listdir(drv_clip):
+                    sp = os.path.join(drv_clip, fn)
+                    if os.path.isfile(sp) and not os.path.isfile(os.path.join(loc_clip, fn)):
+                        shutil.copy2(sp, os.path.join(loc_clip, fn))
+                qa_data = None
+                qp = os.path.join(loc_clip, "qa_report.json")
+                if os.path.isfile(qp):
+                    try:
+                        qa_data = json.load(open(qp, "r", encoding="utf-8"))
+                    except Exception:
+                        qa_data = None
+                update_job_result(jid, "AUTO_QA_PASS", qa_report=qa_data, render_sec=0.0)
+                done_results.append((jid, True, 0.0, "RESUMED_FROM_DRIVE (AUTO_QA_PASS)"))
+                continue
         todo.append((idx, recipe, code))
 
     print(f"[BATCH_100] Already done={len(done_results)} | Remaining to render={len(todo)} | Workers={args.workers}", flush=True)

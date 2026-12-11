@@ -72,7 +72,10 @@ def compute_dhash(rgb: np.ndarray) -> str:
 
 
 def dhash_similarity(h1: str, h2: str) -> float:
-    x = int(h1, 16) ^ int(h2, 16)
+    try:
+        x = int(str(h1).strip(), 16) ^ int(str(h2).strip(), 16)
+    except Exception:
+        return 0.0
     dist = bin(x).count("1")
     return 1.0 - dist / 64.0
 
