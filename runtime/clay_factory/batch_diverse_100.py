@@ -556,72 +556,102 @@ def spawn_clothed_human(sdk, name, action_style, start_xy, end_xy=None, wardrobe
     if abs(mz) > 1e-4 and arm:
         arm.location.z -= mz / sf
 
-    # Root trajectory & facing (-Y is Mixamo_RPM rest forward!)
+    # Root trajectory & facing (-Y is Mixamo_RPM rest forward!) — real-time speed-matched (zero slow-mo / zero foot-slide!)
     n_f = int(sdk.frames)
+    fps_v = max(1.0, float(getattr(sdk, "fps", 24)))
+    dur_s = max(0.5, (n_f - 1) / fps_v)
     zf = float(z_floor)
+    walk_dur = 0.0
+    walk_v = 1.08 if action_style == "brisk_walk" else 0.78
     if end_xy is not None:
         dx = end_xy[0] - start_xy[0]
         dy = end_xy[1] - start_xy[1]
+        dist = math.hypot(dx, dy)
+        walk_dur = min(dur_s, max(1.8, dist / max(0.3, walk_v)))
         yaw = math.atan2(dx, -dy)  # R_z(yaw)@(0,-1) = (sin yaw, -cos yaw)
-        for f in (1, n_f):
-            u = (f - 1) / max(1, n_f - 1)
-            root.location = (start_xy[0] + dx * u, start_xy[1] + dy * u, zf)
-            root.rotation_euler = (0.0, 0.0, yaw)
-            root.keyframe_insert("location", frame=f)
-            root.keyframe_insert("rotation_euler", frame=f)
+        walk_end_f = max(2, min(n_f, int(round(1 + walk_dur * fps_v))))
+        root.location = (start_xy[0], start_xy[1], zf)
+        root.rotation_euler = (0.0, 0.0, yaw)
+        root.keyframe_insert("location", frame=1)
+        root.keyframe_insert("rotation_euler", frame=1)
+        root.location = (end_xy[0], end_xy[1], zf)
+        root.rotation_euler = (0.0, 0.0, yaw)
+        root.keyframe_insert("location", frame=walk_end_f)
+        root.keyframe_insert("rotation_euler", frame=walk_end_f)
+        if walk_end_f < n_f:
+            # Smoothly turn slightly toward camera/center and hold grounded spot while conversing!
+            turn_yaw = math.radians(-18.0 if end_xy[0] > 0 else 18.0)
+            root.location = (end_xy[0], end_xy[1], zf)
+            root.rotation_euler = (0.0, 0.0, turn_yaw)
+            root.keyframe_insert("location", frame=min(n_f, walk_end_f + int(round(0.6 * fps_v))))
+            root.keyframe_insert("rotation_euler", frame=min(n_f, walk_end_f + int(round(0.6 * fps_v))))
+            root.keyframe_insert("location", frame=n_f)
+            root.keyframe_insert("rotation_euler", frame=n_f)
     else:
         root.location = (start_xy[0], start_xy[1], zf)
         root.rotation_euler = (0.0, 0.0, math.radians(facing_deg))
         root.keyframe_insert("location", frame=1)
         root.keyframe_insert("rotation_euler", frame=1)
 
-    # Natural 67-bone animation curves
+    # Natural 67-bone animation curves paced in real wall-clock seconds (crisp at 2s, 5s, 8s, or 10s!)
     step_f = 4
+    cadence_hz = 1.18 if action_style == "brisk_walk" else 0.92
     for f in list(range(1, n_f + 1, step_f)) + [n_f]:
-        u = (f - 1) / max(1, n_f - 1)
-        if action_style in ("walk_stroll", "brisk_walk"):
-            freq = 2.6 if action_style == "brisk_walk" else 1.8
-            amp = 32.0 if action_style == "brisk_walk" else 24.0
-            ph = u * freq * math.pi * 2.0
-            s, c = math.sin(ph), math.cos(ph)
-            _pose_base(arm, f, hy=-4.0*s, hp=2.0+2.0*abs(c), sy=7.0*s)
-            _set_char_bone(arm, "LeftUpLeg", -amp*s, -2.0, 0.0, f)
-            _set_char_bone(arm, "LeftLeg", max(2.0, 38.0*max(0.0,-c)+10.0*max(0.0,s)), 0.0, 0.0, f)
-            _set_char_bone(arm, "RightUpLeg", amp*s, 2.0, 0.0, f)
-            _set_char_bone(arm, "RightLeg", max(2.0, 38.0*max(0.0,c)+10.0*max(0.0,-s)), 0.0, 0.0, f)
-            _set_char_bone(arm, "LeftArm", amp*0.85*s, 22.0, 0.0, f)
-            _set_char_bone(arm, "LeftForeArm", -18.0-14.0*max(0.0,-s), 0.0, 0.0, f)
-            _set_char_bone(arm, "RightArm", -amp*0.85*s, -22.0, 0.0, f)
-            _set_char_bone(arm, "RightForeArm", -18.0-14.0*max(0.0,s), 0.0, 0.0, f)
+        t_sec = (f - 1) / fps_v
+        if action_style in ("walk_stroll", "brisk_walk") and end_xy is not None:
+            if t_sec <= walk_dur + 0.05:
+                blend = 1.0 if (walk_dur - t_sec) > 0.35 else max(0.0, (walk_dur - t_sec) / 0.35)
+                amp = (32.0 if action_style == "brisk_walk" else 24.0) * blend
+                ph = t_sec * cadence_hz * math.pi * 2.0
+                s, c = math.sin(ph), math.cos(ph)
+                _pose_base(arm, f, hy=-4.0*s*blend, hp=2.0+2.0*abs(c)*blend, sy=7.0*s*blend)
+                _set_char_bone(arm, "LeftUpLeg", -amp*s, -2.0, 0.0, f)
+                _set_char_bone(arm, "LeftLeg", max(2.0, (38.0*max(0.0,-c)+10.0*max(0.0,s))*blend), 0.0, 0.0, f)
+                _set_char_bone(arm, "RightUpLeg", amp*s, 2.0, 0.0, f)
+                _set_char_bone(arm, "RightLeg", max(2.0, (38.0*max(0.0,c)+10.0*max(0.0,-s))*blend), 0.0, 0.0, f)
+                _set_char_bone(arm, "LeftArm", amp*0.85*s, 22.0, 0.0, f)
+                _set_char_bone(arm, "LeftForeArm", -16.0-14.0*max(0.0,-s)*blend, 0.0, 0.0, f)
+                _set_char_bone(arm, "RightArm", -amp*0.85*s, -22.0, 0.0, f)
+                _set_char_bone(arm, "RightForeArm", -16.0-14.0*max(0.0,s)*blend, 0.0, 0.0, f)
+            else:
+                # Arrived: natural relaxed talking/observing stance for remaining seconds!
+                dt = t_sec - walk_dur
+                g1 = math.sin(dt * 2.4)
+                g2 = math.cos(dt * 1.7)
+                _pose_base(arm, f, hy=11.0*g2, hp=4.0*g1, sy=5.0*g2)
+                _set_char_bone(arm, "LeftArm", -24.0-10.0*g1, 16.0, 6.0, f)
+                _set_char_bone(arm, "LeftForeArm", -54.0-12.0*g1, 0.0, -8.0, f)
+                _set_char_bone(arm, "RightArm", -20.0+10.0*g2, -18.0, -6.0, f)
+                _set_char_bone(arm, "RightForeArm", -48.0+12.0*g2, 0.0, 8.0, f)
         elif action_style == "wave_hello":
-            lift = math.sin(min(1.0, u * 1.15) * math.pi)
-            osc = math.sin(u * 4.5 * math.pi)
-            _pose_base(arm, f, hy=10.0*math.sin(u*math.pi), hp=-4.0*lift)
+            lift = 0.55 + 0.45 * math.sin(t_sec * 1.35)
+            osc = math.sin(t_sec * 6.5)
+            _pose_base(arm, f, hy=10.0*math.sin(t_sec*1.2), hp=-4.0*lift)
             _set_char_bone(arm, "LeftArm", -68.0*lift, 24.0*(1-lift)-46.0*lift, 14.0*lift, f)
             _set_char_bone(arm, "LeftForeArm", -52.0*lift, 16.0*osc*lift, 14.0*osc*lift, f)
             _set_char_bone(arm, "RightArm", -16.0, -22.0, 8.0, f)
             _set_char_bone(arm, "RightForeArm", -38.0, 0.0, 12.0, f)
         elif action_style == "celebrate_cheer":
-            lift = 0.65 + 0.35 * math.sin(u * 3.0 * math.pi)
-            _pose_base(arm, f, hy=8.0*math.sin(u*2*math.pi), hp=-8.0*lift)
+            lift = 0.62 + 0.38 * math.sin(t_sec * 3.8)
+            _pose_base(arm, f, hy=9.0*math.sin(t_sec*2.1), hp=-8.0*lift)
             _set_char_bone(arm, "LeftArm", -105.0*lift, -38.0*lift, 12.0, f)
             _set_char_bone(arm, "LeftForeArm", -45.0*lift, 0.0, 0.0, f)
             _set_char_bone(arm, "RightArm", -105.0*lift, 38.0*lift, -12.0, f)
             _set_char_bone(arm, "RightForeArm", -45.0*lift, 0.0, 0.0, f)
         elif action_style == "inspect_look":
-            sw = math.sin(u * 2.0 * math.pi)
-            _pose_base(arm, f, hy=22.0*sw, hp=10.0+6.0*math.cos(u*math.pi), sy=10.0*sw)
-            _set_char_bone(arm, "RightArm", -48.0, -14.0, 14.0, f)
-            _set_char_bone(arm, "RightForeArm", -88.0, 10.0, 18.0, f)
+            sw = math.sin(t_sec * 1.65)
+            _pose_base(arm, f, hy=24.0*sw, hp=10.0+6.0*math.cos(t_sec*1.1), sy=11.0*sw)
+            _set_char_bone(arm, "RightArm", -48.0+6.0*sw, -14.0, 14.0, f)
+            _set_char_bone(arm, "RightForeArm", -86.0+8.0*math.cos(t_sec*1.5), 10.0, 18.0, f)
         elif action_style == "patrol_turn":
-            sw = math.sin(u * 1.5 * math.pi)
-            _pose_base(arm, f, hy=28.0*sw, hp=-2.0, sy=16.0*sw)
+            sw = math.sin(t_sec * 1.35)
+            _pose_base(arm, f, hy=30.0*sw, hp=-2.0+3.0*math.cos(t_sec*0.9), sy=16.0*sw)
             _set_char_bone(arm, "RightArm", -28.0, -18.0, 10.0, f)
-            _set_char_bone(arm, "RightForeArm", -55.0, 0.0, 12.0, f)
+            _set_char_bone(arm, "RightForeArm", -55.0+8.0*sw, 0.0, 12.0, f)
         else:  # talk_animate
-            g1 = math.sin(u * 3.0 * math.pi)
-            g2 = math.cos(u * 2.2 * math.pi)
-            _pose_base(arm, f, hy=12.0*g2, hp=5.0*g1, sy=6.0*g2)
+            g1 = math.sin(t_sec * 3.1)
+            g2 = math.cos(t_sec * 2.2)
+            _pose_base(arm, f, hy=13.0*g2, hp=5.0*g1, sy=6.5*g2)
             _set_char_bone(arm, "LeftArm", -32.0-14.0*g1, 14.0, 8.0, f)
             _set_char_bone(arm, "LeftForeArm", -72.0-16.0*g1, 0.0, -10.0, f)
             _set_char_bone(arm, "RightArm", -26.0+12.0*g2, -16.0, -8.0, f)
@@ -1051,7 +1081,7 @@ def main():
     p.add_argument("--width", type=int, default=1280)
     p.add_argument("--height", type=int, default=720)
     p.add_argument("--fps", type=int, default=24)
-    p.add_argument("--frames", type=int, default=48)
+    p.add_argument("--frames", type=int, default=120)
     p.add_argument("--proof-12", action="store_true", help="Fast render 12 distinct worlds contact sheet for visual approval")
     p.add_argument("--drive-backup-dir", default="")
     args = p.parse_args()
@@ -1087,11 +1117,22 @@ def main():
     enqueue_jobs(payload)
 
     todo = []
+    conn = get_conn()
     for i, rec, code in plan:
         ex = get_job(rec["job_id"])
-        if ex and ex["status"] == "APPROVED":
+        ex_frames = 0
+        if ex:
+            try:
+                ex_frames = int(json.loads(ex.get("recipe_json") or "{}").get("frames") or 0)
+            except Exception:
+                ex_frames = 0
+        if ex and ex["status"] == "APPROVED" and ex_frames == int(args.frames):
             continue
+        # Reset status to PENDING whenever upgrading duration/fps so auto-resume never skips un-upgraded clips!
+        with conn:
+            conn.execute("UPDATE jobs SET recipe_json=?, status='PENDING', updated_at=? WHERE job_id=?", (json.dumps(rec, ensure_ascii=False), time.time(), rec["job_id"]))
         todo.append((i, rec, code))
+    conn.close()
     print(f"[DIVERSE_100] Batch={args.batch} | Remaining={len(todo)}/{len(plan)} | Workers={args.workers} | Drive={drive_root or 'OFF'}", flush=True)
 
     done_n = len(plan) - len(todo)
