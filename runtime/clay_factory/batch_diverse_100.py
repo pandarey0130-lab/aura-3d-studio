@@ -977,7 +977,7 @@ def run_single_diverse_clip(job_id: str, batch_name: str, recipe: dict, code: st
     try:
         conn = get_conn()
         with conn:
-            conn.execute("UPDATE jobs SET review_note=?, updated_at=? WHERE job_id=?", (review_note, time.time(), job_id))
+            conn.execute("UPDATE jobs SET reject_reason=?, updated_at=? WHERE job_id=?", (review_note, time.time(), job_id))
         conn.close()
     except Exception:
         pass
@@ -990,21 +990,23 @@ def write_diverse_delivery_manifest(batch_name: str, drive_root: str = ""):
     import csv
     conn = get_conn()
     rows = conn.execute(
-        "SELECT job_id, status, title_cn, archetype, qa_json, render_sec FROM jobs WHERE batch_name=? ORDER BY job_id ASC",
+        "SELECT job_id, status, recipe_json, archetype, qa_report_json, render_sec FROM jobs WHERE batch_name=? ORDER BY job_id ASC",
         (batch_name,),
     ).fetchall()
     conn.close()
     approved = []
     for r in rows:
-        qa = {}
+        qa, rec_j = {}, {}
         try:
-            qa = json.loads(r["qa_json"] or "{}")
+            qa = json.loads(r["qa_report_json"] or "{}")
+            rec_j = json.loads(r["recipe_json"] or "{}")
         except Exception:
             pass
         sc = int((qa.get("vlm_critic") or {}).get("visual_score") or 0)
         rec = float(((qa.get("gates") or {}).get("G3_boundary_alignment") or {}).get("recall_2px") or 0.0)
+        title = rec_j.get("title_cn") or r["job_id"]
         if r["status"] == "APPROVED" and sc >= 95:
-            approved.append((r["job_id"], r["archetype"], r["title_cn"], sc, rec, float(r["render_sec"] or 0.0)))
+            approved.append((r["job_id"], r["archetype"], title, sc, rec, float(r["render_sec"] or 0.0)))
 
     batch_local = os.path.join(OUTPUTS_DIR, batch_name)
     os.makedirs(batch_local, exist_ok=True)
@@ -1058,6 +1060,19 @@ def main():
     if args.proof_12:
         render_proof_12(os.path.join(OUTPUTS_DIR, "_proof_12_diverse_worlds"))
         return
+
+    # Single-instance process lock so duplicate runners can NEVER collide on _tmp_target!
+    import fcntl
+    lock_path = os.path.join(OUTPUTS_DIR, f".{args.batch}.lock")
+    os.makedirs(OUTPUTS_DIR, exist_ok=True)
+    lock_fp = open(lock_path, "w")
+    try:
+        fcntl.flock(lock_fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print(f"[LOCKED] Another batch_diverse_100 process is already running for {args.batch}; exiting cleanly.", flush=True)
+        return
+    lock_fp.write(str(os.getpid()))
+    lock_fp.flush()
 
     init_db()
     drive_root = _detect_drive_backup_dir(args.drive_backup_dir)
