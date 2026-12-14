@@ -323,7 +323,7 @@ WORLDS = [
     },
     {
         "key": "fashion_runway", "cn": "黑金高级时尚T台秀场",
-        "hdri": "studio_small_08_1k.hdr", "hdri_str": 0.92, "sun": (48, 22, (1.0, 0.94, 0.86), 3.4),
+        "hdri": "brown_photostudio_02_1k.hdr", "hdri_str": 0.58, "sun": (42, 28, (1.0, 0.94, 0.86), 4.2),
         "floor": ((0.14, 0.13, 0.15), 0.24, 0.08),
         "walls": ("runway_dark", (0.72, 0.68, 0.62), (0.36, 0.24, 0.12), None),
         "props": [
@@ -730,8 +730,6 @@ def build_custom_world_arch(sdk, floor_spec, wall_spec, size=28.0):
         bk = sdk.box("ENV_RunwayBack", (0.0, 3.9, 2.4), (10.0, 0.2, 4.8), m1, bevel=0.0); sdk.tag_semantic(bk, "wall", "03_Scene_Refs")
         for px in (-2.6, 2.6):
             pil = sdk.box(f"ENV_RunwayPil_{px}", (px, 3.72, 2.4), (0.32, 0.28, 4.8), m2, bevel=0.015); sdk.tag_semantic(pil, "fence", "03_Scene_Refs")
-        sdk.area_light("Runway_Key", (2.4, -2.8, 3.4), aim=(0, 0.5, 1.0), size=2.4, rgb=(1.0, 0.96, 0.90), energy=85.0)
-        sdk.area_light("Runway_Rim", (-2.2, 2.6, 3.2), aim=(0, 0.5, 1.0), size=2.8, rgb=(1.0, 0.88, 0.66), energy=55.0)
     elif wtype == "night_alley":
         w = sdk.box("ENV_AlleyWall", (0.0, 4.2, 2.6), (16.0, 0.25, 5.2), m1, bevel=0.0); sdk.tag_semantic(w, "wall", "03_Scene_Refs")
         sdk.point_light("StreetPool", (-2.6, 2.4, 3.6), rgb=(1.0, 0.72, 0.36), energy=420.0)
