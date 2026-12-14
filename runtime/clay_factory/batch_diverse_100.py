@@ -327,7 +327,8 @@ WORLDS = [
         "floor": ((0.14, 0.15, 0.18), 0.14, 0.12),
         "walls": ("runway_dark", (0.20, 0.22, 0.26), (0.86, 0.70, 0.28), None),
         "props": [
-            ("ornate_mirror_01_1k.gltf", "REF_BackMirror", (0.0, 3.45, 1.55), 1.65, 0, "prop"),
+            ("Chandelier_03_1k.gltf", "REF_RunwayChand", (0.0, 2.25, 3.35), 0.95, 0, "prop"),
+            ("potted_plant_01_1k.gltf", "REF_BackPlant", (0.0, 3.35, 0.0), 1.65, 0, "tree"),
             ("Ottoman_01_1k.gltf", "REF_VipSeatL", (-2.45, 1.45, 0.0), 0.48, 90, "chair"),
             ("Ottoman_01_1k.gltf", "REF_VipSeatR", (2.45, 1.45, 0.0), 0.48, -90, "chair"),
             ("sofa_02_1k.gltf", "REF_LoungeBack", (-2.75, 2.85, 0.0), 0.85, 28, "chair"),
