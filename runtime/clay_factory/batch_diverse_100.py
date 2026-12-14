@@ -266,7 +266,7 @@ WORLDS = [
             ("shrub_sorrel_01_1k.gltf", "REF_GardenBush", (2.95, 2.65, 0.0), 1.15, 0, "tree"),
             ("grass_bermuda_01_1k.gltf", "REF_Grass1", (-2.15, 0.25, 0.0), 0.38, 0, "tree"),
         ],
-        "actors": [("walk_stroll", (1.75, 0.45), (-1.55, 0.65), 0.0), ("wave_hello", (-0.35, 2.05), None, 0.26)],
+        "actors": [("walk_stroll", (1.75, 0.72), (-1.55, 0.88), 0.0), ("wave_hello", (-0.35, 2.05), None, 0.26)],
         "interior": False,
     },
     {
@@ -323,9 +323,9 @@ WORLDS = [
     },
     {
         "key": "fashion_runway", "cn": "黑金高级时尚T台秀场",
-        "hdri": "studio_small_08_1k.hdr", "hdri_str": 0.95, "sun": (52, 10, (1.0, 0.94, 0.86), 3.5),
-        "floor": ((0.08, 0.08, 0.10), 0.10, 0.15),
-        "walls": ("runway_dark", (0.10, 0.11, 0.14), (0.86, 0.70, 0.28), None),
+        "hdri": "studio_small_08_1k.hdr", "hdri_str": 1.14, "sun": (52, 10, (1.0, 0.95, 0.88), 3.9),
+        "floor": ((0.14, 0.15, 0.18), 0.14, 0.12),
+        "walls": ("runway_dark", (0.20, 0.22, 0.26), (0.86, 0.70, 0.28), None),
         "props": [
             ("ornate_mirror_01_1k.gltf", "REF_BackMirror", (0.0, 3.45, 1.55), 1.65, 0, "prop"),
             ("Ottoman_01_1k.gltf", "REF_VipSeatL", (-2.45, 1.45, 0.0), 0.48, 90, "chair"),
@@ -727,8 +727,8 @@ def build_custom_world_arch(sdk, floor_spec, wall_spec, size=28.0):
         for sx in (-1.38, 1.38):
             st = sdk.box(f"ENV_GoldTrim_{sx}", (sx, 0.6, 0.125), (0.06, 10.0, 0.015), m2, bevel=0.0); sdk.tag_semantic(st, "fence", "03_Scene_Refs")
         bk = sdk.box("ENV_RunwayBack", (0.0, 3.9, 2.4), (10.0, 0.2, 4.8), m1, bevel=0.0); sdk.tag_semantic(bk, "wall", "03_Scene_Refs")
-        sdk.area_light("Runway_Key", (0.0, -2.8, 3.4), aim=(0, 0.5, 1.0), size=2.4, rgb=(1.0, 0.96, 0.90), energy=360.0)
-        sdk.area_light("Runway_Rim", (0.0, 3.2, 3.2), aim=(0, 0.5, 1.0), size=3.0, rgb=(1.0, 0.84, 0.52), energy=240.0)
+        sdk.area_light("Runway_Key", (0.0, -2.8, 3.4), aim=(0, 0.5, 1.0), size=2.6, rgb=(1.0, 0.96, 0.90), energy=480.0)
+        sdk.area_light("Runway_Rim", (0.0, 3.2, 3.2), aim=(0, 0.5, 1.0), size=3.2, rgb=(1.0, 0.88, 0.62), energy=320.0)
     elif wtype == "night_alley":
         w = sdk.box("ENV_AlleyWall", (0.0, 4.2, 2.6), (16.0, 0.25, 5.2), m1, bevel=0.0); sdk.tag_semantic(w, "wall", "03_Scene_Refs")
         sdk.point_light("StreetPool", (-2.6, 2.4, 3.6), rgb=(1.0, 0.72, 0.36), energy=420.0)
@@ -781,7 +781,7 @@ def _build_diverse_camera(cam_key: str, var_idx: int, interior: bool) -> str:
     if cam_key == "dolly_push_42mm":
         return f"""
     sdk.set_camera_keyframes(
-        lambda t: ({1.45*sign:.2f} - {0.35*sign:.2f}*t, -4.05 + 0.85*t, {1.48+z_boost:.2f}),
+        lambda t: ({1.45*sign:.2f} - {0.35*sign:.2f}*t, -4.35 + 0.65*t, {1.48+z_boost:.2f}),
         lambda t: ({-0.10*sign:.2f}, 1.45, 1.06),
         lens_fn=lambda t: 42.0,
     )
