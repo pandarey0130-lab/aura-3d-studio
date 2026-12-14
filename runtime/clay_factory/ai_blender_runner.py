@@ -778,6 +778,11 @@ class SceneSDK:
             raise ValueError(f"Unsupported 3D asset format: {ext}")
 
         imported = [o for o in bpy.data.objects if o not in before]
+        # Strip orphan glTF bone-shape helper meshes (e.g., giant Icosphere inside rigged props like cannon_01!)
+        for o in list(imported):
+            if o.type == "MESH" and ("icosphere" in o.name.lower() or "bone_shape" in o.name.lower()):
+                imported.remove(o)
+                bpy.data.objects.remove(o, do_unlink=True)
         root = self.empty(name, loc=(0, 0, 0))
         meshes = [o for o in imported if o.type == "MESH"]
         # Auto-decimate ultra-heavy static scanned foliage/props (>15k polys) once at load for 10x faster Cycles BVH sync!
