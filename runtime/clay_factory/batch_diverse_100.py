@@ -323,9 +323,9 @@ WORLDS = [
     },
     {
         "key": "fashion_runway", "cn": "黑金高级时尚T台秀场",
-        "hdri": "studio_small_08_1k.hdr", "hdri_str": 1.14, "sun": (52, 10, (1.0, 0.95, 0.88), 3.9),
-        "floor": ((0.14, 0.15, 0.18), 0.14, 0.12),
-        "walls": ("runway_dark", (0.20, 0.22, 0.26), (0.86, 0.70, 0.28), None),
+        "hdri": "studio_small_08_1k.hdr", "hdri_str": 0.92, "sun": (48, 22, (1.0, 0.94, 0.86), 3.4),
+        "floor": ((0.14, 0.13, 0.15), 0.24, 0.08),
+        "walls": ("runway_dark", (0.78, 0.74, 0.68), (0.86, 0.70, 0.28), None),
         "props": [
             ("Chandelier_03_1k.gltf", "REF_RunwayChand", (0.0, 2.25, 3.35), 0.95, 0, "prop"),
             ("potted_plant_01_1k.gltf", "REF_BackPlant", (0.0, 3.35, 0.0), 1.65, 0, "tree"),
@@ -724,12 +724,14 @@ def build_custom_world_arch(sdk, floor_spec, wall_spec, size=28.0):
         rail = sdk.box("ENV_PorchRailL", (-2.4, 1.48, 0.92), (2.4, 0.08, 0.08), m2, bevel=0.008); sdk.tag_semantic(rail, "fence", "03_Scene_Refs")
         rail2 = sdk.box("ENV_PorchRailR", (2.4, 1.48, 0.92), (2.4, 0.08, 0.08), m2, bevel=0.008); sdk.tag_semantic(rail2, "fence", "03_Scene_Refs")
     elif wtype == "runway_dark":
-        cat = sdk.box("ENV_Catwalk", (0.0, 0.6, 0.06), (2.8, 10.0, 0.12), m1, bevel=0.01); sdk.tag_semantic(cat, "ground", "03_Scene_Refs")
+        cat = sdk.box("ENV_Catwalk", (0.0, 0.6, 0.06), (2.8, 10.0, 0.12), sdk.mat("CatwalkDark", (0.12, 0.12, 0.15), roughness=0.22), bevel=0.01); sdk.tag_semantic(cat, "ground", "03_Scene_Refs")
         for sx in (-1.38, 1.38):
             st = sdk.box(f"ENV_GoldTrim_{sx}", (sx, 0.6, 0.125), (0.06, 10.0, 0.015), m2, bevel=0.0); sdk.tag_semantic(st, "fence", "03_Scene_Refs")
         bk = sdk.box("ENV_RunwayBack", (0.0, 3.9, 2.4), (10.0, 0.2, 4.8), m1, bevel=0.0); sdk.tag_semantic(bk, "wall", "03_Scene_Refs")
-        sdk.area_light("Runway_Key", (0.0, -2.8, 3.4), aim=(0, 0.5, 1.0), size=2.6, rgb=(1.0, 0.96, 0.90), energy=480.0)
-        sdk.area_light("Runway_Rim", (0.0, 3.2, 3.2), aim=(0, 0.5, 1.0), size=3.2, rgb=(1.0, 0.88, 0.62), energy=320.0)
+        for px in (-2.6, 2.6):
+            pil = sdk.box(f"ENV_RunwayPil_{px}", (px, 3.72, 2.4), (0.32, 0.28, 4.8), m2, bevel=0.015); sdk.tag_semantic(pil, "fence", "03_Scene_Refs")
+        sdk.area_light("Runway_Key", (2.4, -2.8, 3.4), aim=(0, 0.5, 1.0), size=2.4, rgb=(1.0, 0.96, 0.90), energy=260.0)
+        sdk.area_light("Runway_Rim", (-2.2, 2.6, 3.2), aim=(0, 0.5, 1.0), size=2.8, rgb=(1.0, 0.88, 0.66), energy=160.0)
     elif wtype == "night_alley":
         w = sdk.box("ENV_AlleyWall", (0.0, 4.2, 2.6), (16.0, 0.25, 5.2), m1, bevel=0.0); sdk.tag_semantic(w, "wall", "03_Scene_Refs")
         sdk.point_light("StreetPool", (-2.6, 2.4, 3.6), rgb=(1.0, 0.72, 0.36), energy=420.0)
