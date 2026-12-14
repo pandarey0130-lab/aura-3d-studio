@@ -275,16 +275,16 @@ WORLDS = [
         "floor": ((0.26, 0.25, 0.24), 0.65, 0.05),
         "walls": ("garage_corrugated", (0.34, 0.36, 0.39), (0.68, 0.24, 0.16), None),
         "props": [
-            ("covered_car_1k.gltf", "REF_GarageCar", (-1.55, 2.25, 0.0), 1.52, 16, "vehicle"),
-            ("old_tyre_1k.gltf", "REF_TyreA", (2.35, 2.15, 0.0), 0.36, 0, "prop"),
-            ("old_tyre_1k.gltf", "REF_TyreB", (2.35, 2.15, 0.35), 0.36, 25, "prop"),
-            ("steel_frame_shelves_02_1k.gltf", "REF_ToolRack", (2.85, 3.05, 0.0), 2.05, -15, "cabinet"),
-            ("Barrel_01_1k.gltf", "REF_OilDrum", (1.45, 2.85, 0.0), 0.94, 0, "prop"),
-            ("barrel_03_1k.gltf", "REF_OilDrum2", (0.75, 2.95, 0.0), 0.92, 40, "prop"),
-            ("cardboard_box_01_1k.gltf", "REF_PartsBox", (1.85, 1.35, 0.0), 0.52, -20, "prop"),
+            ("covered_car_1k.gltf", "REF_GarageCar", (-1.75, 2.95, 0.0), 1.42, 8, "vehicle"),
+            ("old_tyre_1k.gltf", "REF_TyreA", (2.55, 2.25, 0.0), 0.36, 0, "prop"),
+            ("old_tyre_1k.gltf", "REF_TyreB", (2.55, 2.25, 0.35), 0.36, 25, "prop"),
+            ("steel_frame_shelves_02_1k.gltf", "REF_ToolRack", (2.95, 3.15, 0.0), 2.05, -15, "cabinet"),
+            ("Barrel_01_1k.gltf", "REF_OilDrum", (1.65, 2.95, 0.0), 0.94, 0, "prop"),
+            ("barrel_03_1k.gltf", "REF_OilDrum2", (0.95, 3.05, 0.0), 0.92, 40, "prop"),
+            ("cardboard_box_01_1k.gltf", "REF_PartsBox", (2.35, 1.45, 0.0), 0.52, -20, "prop"),
             ("exterior_aircon_unit_1k.gltf", "REF_AC", (-0.15, 3.45, 2.15), 0.72, 0, "prop"),
         ],
-        "actors": [("inspect_look", (0.45, 1.55), None), ("walk_stroll", (-1.85, 0.45), (1.45, 0.75))],
+        "actors": [("inspect_look", (0.55, 1.65), None), ("walk_stroll", (-0.15, 0.45), (1.95, 0.75))],
         "interior": True,
     },
     {
@@ -302,7 +302,7 @@ WORLDS = [
             ("ArmChair_01_1k.gltf", "REF_ReadChair", (1.55, 1.35, 0.0), 0.94, -48, "chair"),
             ("Chandelier_01_1k.gltf", "REF_LibChand", (0.0, 1.65, 3.45), 0.95, 0, "prop"),
         ],
-        "actors": [("inspect_look", (-0.35, 1.15), None), ("walk_stroll", (-1.75, 0.45), (1.65, 0.65))],
+        "actors": [("inspect_look", (1.05, 1.45), None), ("walk_stroll", (-1.85, 0.45), (0.15, 0.65))],
         "interior": True,
     },
     {
@@ -1037,7 +1037,7 @@ def write_diverse_delivery_manifest(batch_name: str, drive_root: str = ""):
         os.makedirs(dst_b, exist_ok=True)
         for sp in (csv_path, md_path):
             shutil.copy2(sp, os.path.join(dst_b, os.path.basename(sp)))
-        _mirror_summary_to_drive(batch_name, drive_root)
+        _mirror_summary_to_drive(md_path, batch_name, drive_root)
     return len(approved)
 
 
